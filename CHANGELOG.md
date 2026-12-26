@@ -13,6 +13,9 @@ Major modular milestone adding **29 new zero-dependency features** organized in 
 - **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **77 tests** (`tests/test_v8_features.py`).
 - **Governance & docs**: added `assets/blindstrike-banner.svg`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and source-generated `docs/CLI_REFERENCE.md` (`87` CLI flags).
 
+### Removed (Repository Cleanup)
+- Removed `Dockerfile`, `.dockerignore`, and `.github/workflows/publish-package.yml` (GHCR workflow) from the repository and added local Docker/lab ignore rules to `.gitignore` so container/lab files are never uploaded to GitHub.
+
 ### Added (Post-v8.0.0 Unlimited Crawler & False-Positive Hardening)
 - **Unlimited same-origin BFS crawler (`blindstrike_pkg/discovery.py`)**: Added `--crawl`, `--crawl-only`, `--crawl-depth` (`-1` = unlimited), `--max-pages` (`0` = unlimited), `--crawl-threads` (`4`), `--max-discovered` (`0` = unlimited), `--no-js-mine`, `--no-meta`, `--dedup-params`, and `--only-params`, plus interactive crawl prompts in `STEP 4` of the wizard and Discovered Attack Surface / POST Forms Inventory rendering in HTML reports.
 - **False-positive guards (`blindstrike.py`)**:
