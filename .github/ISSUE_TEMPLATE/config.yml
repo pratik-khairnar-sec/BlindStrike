@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/pratik-khairnar-sec/BlindStrike/security/advisories/new
+    about: Report secret leaks, report XSS, or scope-guard bypasses privately.
+  - name: CLI Reference (87 Flags)
+    url: https://github.com/pratik-khairnar-sec/BlindStrike/blob/main/docs/CLI_REFERENCE.md
+    about: Source-generated reference of all BlindStrike v8.0.0 CLI flags.

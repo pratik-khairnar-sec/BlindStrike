@@ -187,7 +187,10 @@ def _resolve_payloads_dir() -> str:
     if os.path.isdir("payloads"):
         return "payloads"
     bundled = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payloads")
-    return bundled if os.path.isdir(bundled) else "payloads"
+    if os.path.isdir(bundled):
+        return bundled
+    shared = os.path.join(sys.prefix, "share", "blindstrike", "payloads")
+    return shared if os.path.isdir(shared) else "payloads"
 
 
 def _vis_len(text: str) -> int:

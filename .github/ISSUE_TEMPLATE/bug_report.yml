@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a reproducible bug in BlindStrike (do not include private targets or secrets)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety Confirmation
+      options:
+        - label: I have redacted all private target domains, cookies, tokens, and authorization headers.
+          required: true
+        - label: This bug is not a security vulnerability in BlindStrike itself (use Security Advisories for those).
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: BlindStrike Version
+      description: Output of `blindstrike --version`
+      placeholder: "BlindStrike 8.0.0 - By Pratik Khairnar"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS & Python Version
+      placeholder: "Windows 11 / WSL2 Kali — Python 3.12"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction Steps
+      description: Exact command (with redacted host) and expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error / Traceback
+      render: text

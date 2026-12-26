@@ -207,6 +207,8 @@ blindstrike -u "https://target.example/item?id=1" -p payloads/generic.txt --comp
 - [`CHANGELOG.md`](CHANGELOG.md) — Complete release history (`v1.0.0` → `v8.0.0`)
 - [`SECURITY.md`](SECURITY.md) — Authorized-use policy, redaction guarantees & vulnerability disclosure
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Compatibility guidelines, PR checklist & test commands
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) — Community standards & reporting channel
+- [`LEGAL_NOTICE.md`](LEGAL_NOTICE.md) — Authorized-use notice & scope boundaries (separate from standard MIT [`LICENSE`](LICENSE))
 
 ---
 

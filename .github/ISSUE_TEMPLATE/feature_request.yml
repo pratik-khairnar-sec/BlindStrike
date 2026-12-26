@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose an opt-in, detection-focused improvement to BlindStrike
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope Alignment
+      options:
+        - label: This request stays within authorized detection, verification, safety, or reporting (no DB dumping, exfiltration, or OS command execution).
+          required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow gap or false-positive/false-negative scenario does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Suggested CLI flag(s), module placement, and backward-compatibility notes.
+    validations:
+      required: true
