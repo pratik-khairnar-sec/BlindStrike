@@ -1,5 +1,27 @@
 # Changelog
 
+## v7.1.0
+
+10 additive, non-breaking upgrades packaged in a new zero-dependency stdlib module (`blindstrike_ext.py`), preserving 100% of v7.0.0 CLI flags, defaults, payload files, and behavior.
+
+### Added
+- **ScopeGuard** (`--allow-scope`, `--deny-scope`, `--scope-file`): exact host, `*.wildcard`, and IPv4/IPv6 CIDR filtering with deny-wins precedence prior to baseline/payload requests.
+- **Adaptive statistical baseline** (`--adaptive-baseline`): computes baseline median, mean, stddev, and MAD; records `baseline_stddev` and `effective_threshold` in JSON/CSV reports.
+- **Thread-safe rate limiter** (`--rate-limit`, `--delay`, `--jitter`): global RPS spacing across sequential and threaded workers, honoring stop events.
+- **Per-target stop isolation** (`--stop-target-on-confirm`): halts remaining payloads only for the confirmed URL while continuing remaining targets in `-l`; added `_result_lock` for thread-safe report updates.
+- **Multi-parameter auto-expansion** (`--auto-params`, `--max-params`): expands multi-parameter query strings and POST/PUT/PATCH form or flat JSON bodies into individual `FUZZ` candidates.
+- **Atomic checkpoint & resume** (`--checkpoint`, `--resume`): SHA-256 scan signature verification, atomic `.tmp` + `os.replace` writes, variant-aware pair keys, and result rehydration on resume.
+- **Smart boolean normalizer** (`--smart-normalize`): strips HTML comments, UUIDs, ISO-8601 timestamps, CSRF hidden values, and long hex tokens; records `body_length_delta` and `status_diverged`.
+- **SARIF 2.1.0 & Markdown report exporters** (`--sarif-report`, `--md-report`): `CWE-89` tagged reports with deterministic fingerprints and automatic credential/token redaction.
+- **Diagnostics & offline loopback self-test** (`--doctor`, `--self-test`, `--json`): checks Python deps, payload pack validity, saved profile list, and Telegram token format (masked), plus an ephemeral `127.0.0.1:0` E2E test verifying both engines with zero false positives.
+- **Dry-run planner, credential-free profiles & live progress/ETA** (`--dry-run`, `--profile`, `--save-profile`, `--no-progress`).
+
+### Fixed
+- **HTML PoC Copy button quote/self-XSS hardening**: replaced inline JS-quoted `onclick="copyText(...)"` with `shlex.quote`-built commands stored inside HTML-escaped `data-curl` attributes (`copyFromAttr(this)`).
+- **Backward-compatible `dispatch()`**: preserves exact original 3-arg / 4-arg call signatures for `perform_request` / `perform_boolean_request` when no body override is supplied.
+- **Pure JSON `--dry-run --json`**: suppresses the ASCII startup banner automatically when both flags are combined.
+- **CI/packaging parity**: added `blindstrike_ext` to `py_modules` in both `pyproject.toml` and `setup.py`; expanded suite from 30 to **47 tests** (`tests/test_blindstrike_ext.py`).
+
 ## v7.0.0
 
 First stable major release — consolidates all 2.x work below under one version number, plus a real bug fix reported from live use against a real target.

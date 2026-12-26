@@ -10,10 +10,10 @@
 ```
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v7.0.0--Stable-38bdf8?style=for-the-badge&logo=shield" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v7.1.0--Stable-38bdf8?style=for-the-badge&logo=shield" alt="Version">
   <img src="https://img.shields.io/badge/Author-Pratik%20Khairnar-38bdf8?style=for-the-badge&logo=github" alt="Author">
   <img src="https://img.shields.io/badge/Python-3.8%2B-3b82f6?style=for-the-badge&logo=python" alt="Python">
-  <img src="https://img.shields.io/badge/Tests-30%2F30%20Passing-10b981?style=for-the-badge&logo=pytest" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-47%2F47%20Passing-10b981?style=for-the-badge&logo=pytest" alt="Tests">
   <img src="https://img.shields.io/badge/Engines-Time%20%26%20Boolean-f59e0b?style=for-the-badge" alt="Engines">
   <img src="https://img.shields.io/badge/Alerts-Telegram%20Bot-0088cc?style=for-the-badge&logo=telegram" alt="Telegram">
   <img src="https://img.shields.io/badge/License-MIT-64748b?style=for-the-badge" alt="License">
@@ -309,6 +309,60 @@ BlindStrike generates standalone, dark-glassmorphic HTML reports (`--html-report
 | `-v, --verbose` | `FLAG` | `False` | Verbose output (displays non-vulnerable requests). |
 | `--no-color` | `FLAG` | `False` | Disables ANSI terminal coloring. |
 | `--no-banner` | `FLAG` | `False` | Suppresses ASCII header banner. |
+| `--sarif-report` | `FILE` | None | Exports redacted SARIF 2.1.0 (`CWE-89`, GitHub Code Scanning / DefectDojo). |
+| `--md-report` | `FILE` | None | Exports triager-ready redacted Markdown report. |
+| `--allow-scope` | `RULE` | `[]` | Repeatable allow rule: exact host, `*.wildcard`, or IPv4/IPv6 CIDR. |
+| `--deny-scope` | `RULE` | `[]` | Repeatable deny rule (always overrides allow rules). |
+| `--scope-file` | `FILE` | None | File of scope rules (one per line; prefix `!` for deny rules). |
+| `--adaptive-baseline` | `FLAG` | `False` | Adjusts delay thresholds using baseline stddev & MAD to suppress jitter FPs. |
+| `--smart-normalize` | `FLAG` | `False` | Strips UUIDs, ISO timestamps, CSRF hidden values, long hex & HTML comments. |
+| `--rate-limit` | `FLOAT` | `0.0` | Global max requests/second across threads (`0` = unlimited). |
+| `--delay` | `FLOAT` | `0.0` | Fixed sleep delay (seconds) before each request. |
+| `--jitter` | `FLOAT` | `0.0` | Random `[0, JITTER]` seconds added to `--delay`. |
+| `--auto-params` | `FLAG` | `False` | Auto-expands query strings & POST form/JSON bodies with `FUZZ` per parameter. |
+| `--max-params` | `INT` | `20` | Max parameters expanded per URL/body under `--auto-params`. |
+| `--stop-target-on-confirm` | `FLAG` | `False` | Halts remaining payloads only for the confirmed URL; continues other targets. |
+| `--checkpoint` | `FILE` | None | Atomic JSON checkpoint file storing completed work items and results. |
+| `--resume` | `FLAG` | `False` | Resumes from `--checkpoint` after verifying the scan signature matches. |
+| `--profile` | `NAME` | None | Loads safe, credential-free defaults from `~/.blindstrike/profiles/<name>.json`. |
+| `--save-profile` | `NAME` | None | Saves current safe tuning flags (excludes cookies/headers/Telegram tokens). |
+| `--dry-run` | `FLAG` | `False` | Shows scope filtering, param expansion & request estimate with zero HTTP traffic. |
+| `--no-progress` | `FLAG` | `False` | Disables periodic progress/ETA lines on stderr. |
+| `--doctor` | `FLAG` | `False` | Checks runtime, deps, payload packs, profiles & Telegram token format. |
+| `--self-test` | `FLAG` | `False` | Runs offline loopback (`127.0.0.1:0`) E2E verification for both engines. |
+| `--json` | `FLAG` | `False` | Emits JSON output for `--doctor`, `--self-test`, or `--dry-run`. |
+
+---
+
+## 🆕 What's New in v7.1.0 (10 Additive Upgrades — Zero Breaking Changes)
+
+All additions live cleanly in the pure-stdlib module [`blindstrike_ext.py`](blindstrike_ext.py) and keep every v7.0.0 flag, default, and payload file unchanged:
+
+1. **ScopeGuard (`--allow-scope`, `--deny-scope`, `--scope-file`)** — Exact host, `*.wildcard`, and IPv4/IPv6 CIDR filtering with deny-wins precedence before any HTTP request fires.
+2. **Adaptive Statistical Baseline (`--adaptive-baseline`)** — Tracks baseline `stddev` and `MAD` to raise thresholds dynamically on jittery endpoints.
+3. **Thread-Safe Rate Limiter (`--rate-limit`, `--delay`, `--jitter`)** — Global RPS pacing across sequential and multi-threaded workers.
+4. **Per-Target Stop Isolation (`--stop-target-on-confirm`)** — Stops remaining payloads only for the confirmed URL while continuing the rest of `-l`, guarded by a thread lock.
+5. **Auto Multi-Parameter Expansion (`--auto-params`, `--max-params`)** — Expands multi-param query strings, form bodies, and flat JSON bodies into individual `FUZZ` targets.
+6. **Atomic Checkpoint & Resume (`--checkpoint`, `--resume`)** — Persists completed work items atomically, verifies the SHA-256 scan signature on resume, and rehydrates prior results into final reports.
+7. **Smart Boolean Normalizer (`--smart-normalize`)** — Strips HTML comments, UUIDs, ISO-8601 timestamps, CSRF hidden values, and long hex tokens; records `body_length_delta` and `status_diverged`.
+8. **SARIF 2.1.0 & Markdown Exporters (`--sarif-report`, `--md-report`) + Safe HTML PoC Copy** — Redacts tokens/cookies automatically and replaces JS-quoted `onclick` handlers with HTML-escaped `data-curl` attributes using `shlex.quote`.
+9. **Built-In Diagnostics & Loopback Self-Test (`--doctor`, `--self-test`, `--json`)** — Validates payload packs/deps/token format and verifies both engines end-to-end against an ephemeral `127.0.0.1` mock server.
+10. **Dry-Run Planner, Credential-Free Profiles & Progress/ETA (`--dry-run`, `--profile`, `--save-profile`, `--no-progress`)** — Previews expanded targets and worst-case request count with zero traffic, persists safe tuning presets (excluding secrets), and prints live ETA updates.
+
+```bash
+# Environment diagnostics & offline loopback E2E check
+blindstrike --doctor
+blindstrike --self-test
+
+# Safe scoped dry-run with auto parameter expansion
+blindstrike -l targets.txt -p payloads/generic.txt --allow-scope "*.example.com" \
+  --deny-scope admin.example.com --auto-params --dry-run --json
+
+# Resumable, rate-limited scan with SARIF + Markdown + HTML output
+blindstrike -l targets.txt -p payloads/boolean_generic.txt --mode boolean \
+  --smart-normalize --rate-limit 3 --jitter 0.2 --stop-target-on-confirm \
+  --checkpoint scan.cp.json --resume --sarif-report out.sarif --md-report out.md --html-report out.html
+```
 
 ---
 

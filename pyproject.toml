@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blindstrike"
-version = "7.0.0"
+version = "7.1.0"
 description = "Advanced Time-Based & Boolean-Based Blind SQL Injection Testing Framework"
 readme = "README.md"
 authors = [
@@ -42,7 +42,7 @@ Issues = "https://github.com/pratik-khairnar-sec/BlindStrike/issues"
 blindstrike = "blindstrike:main"
 
 [tool.setuptools]
-py-modules = ["blindstrike"]
+py-modules = ["blindstrike", "blindstrike_ext"]
 
 [tool.setuptools.package-data]
 "*" = ["payloads/*.txt"]

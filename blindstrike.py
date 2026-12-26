@@ -45,7 +45,9 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-__version__ = "7.0.0"
+import blindstrike_ext as ext
+
+__version__ = "7.1.0"
 __author__ = "Pratik Khairnar"
 __tool__ = "BlindStrike"
 
@@ -218,6 +220,10 @@ class ScanResult:
     false_similarity: Optional[float] = None
     noise_floor: Optional[float] = None
     error: Optional[str] = None
+    baseline_stddev: Optional[float] = None
+    effective_threshold: Optional[float] = None
+    body_length_delta: Optional[int] = None
+    status_diverged: bool = False
 
 
 @dataclass
@@ -248,15 +254,25 @@ class ScanReport:
         writer.writerow(
             ["url", "method", "mode", "payload", "vulnerable", "confirmed", "status_code",
              "response_time", "baseline_time", "delta", "timed_out",
-             "true_similarity", "false_similarity", "noise_floor", "error", "tested_url"]
+             "true_similarity", "false_similarity", "noise_floor",
+             "baseline_stddev", "effective_threshold", "body_length_delta", "status_diverged",
+             "error", "tested_url"]
         )
         for r in self.results:
             writer.writerow(
                 [r.url, r.method, r.mode, r.payload, r.vulnerable, r.confirmed, r.status_code,
                  r.response_time, r.baseline_time, r.delta, r.timed_out,
-                 r.true_similarity, r.false_similarity, r.noise_floor, r.error or "", r.tested_url]
+                 r.true_similarity, r.false_similarity, r.noise_floor,
+                 r.baseline_stddev, r.effective_threshold, r.body_length_delta, r.status_diverged,
+                 r.error or "", r.tested_url]
             )
         return buf.getvalue()
+
+    def to_sarif(self, out_path: Optional[str] = None) -> Dict:
+        return ext.export_sarif(self, out_path=out_path)
+
+    def to_markdown(self, out_path: Optional[str] = None) -> str:
+        return ext.export_markdown(self, out_path=out_path)
 
     def to_html(self) -> str:
         table_rows = []
@@ -284,12 +300,10 @@ class ScanReport:
                 else '<span class="badge badge-unconf">SUSPECT</span>'
             )
 
-            # Build curl command for instant PoC reproduction
-            if r.method == "POST":
-                curl_cmd = f"curl -i -s -X POST '{safe_link}' -d '{safe_payload}'"
-            else:
-                curl_cmd = f"curl -i -s '{safe_link}'"
-            escaped_curl = curl_cmd.replace("'", "\\'")
+            # Build shell-safe curl command for instant PoC reproduction (XSS-safe data attr)
+            curl_cmd = ext.build_safe_curl_cmd(r.method, r.tested_url)
+            safe_curl_display = _html_escape(curl_cmd)
+            safe_curl_attr = ext.escape_html_attr(curl_cmd)
 
             table_rows.append(
                 f"<tr class='row-{css}' data-status='{css}'>"
@@ -309,7 +323,7 @@ class ScanReport:
   <div class="poc-head">
     <div class="poc-badge">CRITICAL // PROOF OF CONCEPT</div>
     <div class="poc-title">CONFIRMED {'BOOLEAN-BASED' if r.mode == 'boolean' else 'TIME-BASED'} SQLi</div>
-    <button type="button" class="btn-copy-poc" onclick="copyText('{escaped_curl}', this)">📋 Copy curl PoC</button>
+    <button type="button" class="btn-copy-poc" data-curl="{safe_curl_attr}" onclick="copyFromAttr(this)">📋 Copy curl PoC</button>
   </div>
   <table class="poc-table">
     <tr><th>Target Endpoint</th><td><code>{_html_escape(r.url)}</code></td></tr>
@@ -317,7 +331,7 @@ class ScanReport:
     <tr><th>Injected Payload</th><td><code class="payload-code">{safe_payload}</code></td></tr>
     <tr><th>Empirical Evidence</th><td class="evidence-val">{evidence}</td></tr>
     <tr><th>Replay URL</th><td class="poc-url"><a href="{safe_link}" target="_blank" rel="noopener noreferrer">{safe_link} ↗</a></td></tr>
-    <tr><th>PoC Terminal Command</th><td><pre class="curl-pre"><code>{curl_cmd}</code></pre></td></tr>
+    <tr><th>PoC Terminal Command</th><td><pre class="curl-pre"><code>{safe_curl_display}</code></pre></td></tr>
   </table>
   <div class="poc-footer">
     <span>🛡️ <b>Triage Verification:</b> Automatically verified through independent repeat delay confirmation. Verify in Burp Suite / terminal before bug bounty submission.</span>
@@ -449,6 +463,9 @@ body {{
 }}
 </style>
 <script>
+function copyFromAttr(btn) {{
+  copyText(btn.getAttribute('data-curl') || '', btn);
+}}
 function copyText(text, btn) {{
   navigator.clipboard.writeText(text).then(() => {{
     const orig = btn.innerText;
@@ -585,6 +602,14 @@ class BlindSQLi:
         stop_on_confirm: bool = False,
         telegram_token: Optional[str] = None,
         telegram_chat_id: Optional[str] = None,
+        adaptive_baseline: bool = False,
+        smart_normalize: bool = False,
+        rate_limit: float = 0.0,
+        delay: float = 0.0,
+        jitter: float = 0.0,
+        stop_target_on_confirm: bool = False,
+        checkpoint: Optional[ext.CheckpointStore] = None,
+        show_progress: bool = False,
     ):
         self.logger = logger
         self.threshold = threshold
@@ -599,6 +624,13 @@ class BlindSQLi:
         self.insecure = insecure
         self.mode = mode
         self.stop_on_confirm = stop_on_confirm
+        self.stop_target_on_confirm = stop_target_on_confirm
+        self.adaptive_baseline = adaptive_baseline
+        self.smart_normalize = smart_normalize
+        self.rate_limiter = ext.RateLimiter(rate_limit=rate_limit, delay=delay, jitter=jitter)
+        self.checkpoint = checkpoint
+        self.show_progress = show_progress
+        self._progress: Optional[ext.ProgressTracker] = None
         self.telegram_token = telegram_token
         self.telegram_chat_id = telegram_chat_id
         self.report = ScanReport(threshold_seconds=threshold)
@@ -606,7 +638,10 @@ class BlindSQLi:
         # run()'s dispatch loop (both sequential and threaded) so no further requests
         # are sent to the target once a real confirmed finding exists.
         self._stop_event = threading.Event()
+        self._result_lock = threading.Lock()
+        self._stopped_targets: set = set()
         self._baseline_cache: Dict[str, float] = {}
+        self._baseline_stats_cache: Dict[str, Dict[str, float]] = {}
         # Boolean mode baseline: a list of (status_code, body) pairs from clean control
         # requests per target, used to measure the page's own natural noise floor
         # (dynamic timestamps, CSRF tokens, ad slots, etc.) so real true/false content
@@ -662,12 +697,13 @@ class BlindSQLi:
             return url.replace(FUZZ_MARKER, safe_payload)
         return f"{url}{safe_payload}"
 
-    def _inject_data(self, payload: str) -> Optional[str]:
-        if self.data_template is None:
+    def _inject_data(self, payload: str, data_override: Optional[str] = None) -> Optional[str]:
+        tmpl = self.data_template if data_override is None else data_override
+        if tmpl is None:
             return None
-        if FUZZ_MARKER in self.data_template:
-            return self.data_template.replace(FUZZ_MARKER, payload)
-        return self.data_template + payload
+        if FUZZ_MARKER in tmpl:
+            return tmpl.replace(FUZZ_MARKER, payload)
+        return tmpl + payload
 
     def _do_request(self, url: str, cookie: Optional[str], payload_data: Optional[str],
                      headers: Dict[str, str]) -> tuple:
@@ -676,6 +712,7 @@ class BlindSQLi:
         body_text is None on any error, and is only meaningfully used by boolean-mode
         content diffing - time-based mode callers simply ignore it.
         """
+        self.rate_limiter.wait(self._stop_event)
         cookies = {"cookie": cookie} if cookie else None
         start = time.time()
         try:
@@ -701,39 +738,47 @@ class BlindSQLi:
                 return round(time.time() - start, 3), None, None, "Request timed out"
             return round(time.time() - start, 3), None, None, msg
 
-    def get_baseline(self, url: str, cookie: Optional[str], headers: Dict[str, str]) -> float:
+    def get_baseline(self, url: str, cookie: Optional[str], headers: Dict[str, str],
+                     data_override: Optional[str] = None) -> float:
         """Measure normal (non-payload) response time for a target, cached per URL."""
-        if url in self._baseline_cache:
-            return self._baseline_cache[url]
+        cache_key = url if data_override is None else f"{url}\x00{data_override}"
+        if cache_key in self._baseline_cache:
+            return self._baseline_cache[cache_key]
 
         samples = []
-        control_data = self._inject_data("") if self.data_template is not None else None
+        active_tmpl = self.data_template if data_override is None else data_override
+        control_data = self._inject_data("", data_override=data_override) if active_tmpl is not None else None
         control_url = self._inject(url, "") if FUZZ_MARKER in url else url
         for _ in range(self.baseline_samples):
             elapsed, _, _, err = self._do_request(control_url, cookie, control_data, headers)
             if err is None:
                 samples.append(elapsed)
-        baseline = statistics.median(samples) if samples else 0.0
-        self._baseline_cache[url] = baseline
+        stats = ext.compute_timing_stats(samples)
+        baseline = stats["median"]
+        self._baseline_cache[cache_key] = baseline
+        self._baseline_stats_cache[cache_key] = stats
         return baseline
 
-    def get_content_baseline(self, url: str, cookie: Optional[str], headers: Dict[str, str]) -> List[tuple]:
+    def get_content_baseline(self, url: str, cookie: Optional[str], headers: Dict[str, str],
+                             data_override: Optional[str] = None) -> List[tuple]:
         """Fetch clean control responses (status, body) for boolean-mode diffing, cached
         per target. Also used to measure the page's own natural noise floor (dynamic
         content that differs between two identical requests) so real true/false
         differences aren't confused with a page that never renders twice the same.
         """
-        if url in self._content_baseline_cache:
-            return self._content_baseline_cache[url]
+        cache_key = url if data_override is None else f"{url}\x00{data_override}"
+        if cache_key in self._content_baseline_cache:
+            return self._content_baseline_cache[cache_key]
 
-        control_data = self._inject_data("") if self.data_template is not None else None
+        active_tmpl = self.data_template if data_override is None else data_override
+        control_data = self._inject_data("", data_override=data_override) if active_tmpl is not None else None
         control_url = self._inject(url, "") if FUZZ_MARKER in url else url
         samples = []
         for _ in range(max(2, self.baseline_samples)):
             _, status, body, err = self._do_request(control_url, cookie, control_data, headers)
             if err is None and body is not None:
                 samples.append((status, body))
-        self._content_baseline_cache[url] = samples
+        self._content_baseline_cache[cache_key] = samples
         return samples
 
     _DYNAMIC_TOKEN_RE = re.compile(r"\d+")
@@ -764,8 +809,16 @@ class BlindSQLi:
             return 0.0
         return difflib.SequenceMatcher(None, cls._normalize(a), cls._normalize(b)).ratio()
 
+    def _norm_for_mode(self, body: str) -> str:
+        return ext.smart_normalize(body) if self.smart_normalize else self._normalize(body)
+
+    def _sim_for_mode(self, a: Optional[str], b: Optional[str]) -> float:
+        if a is None or b is None:
+            return 0.0
+        return difflib.SequenceMatcher(None, self._norm_for_mode(a), self._norm_for_mode(b)).ratio()
+
     def perform_boolean_request(self, url: str, true_payload: str, false_payload: str,
-                                 cookie: Optional[str]) -> ScanResult:
+                                 cookie: Optional[str], data_override: Optional[str] = None) -> ScanResult:
         """Boolean-based detection: inject a TRUE and a FALSE condition and compare each
         response's content against a set of clean control responses. A target is flagged
         only if the TRUE response looks like normal page content while the FALSE response
@@ -776,7 +829,7 @@ class BlindSQLi:
         headers = {"User-Agent": self.get_user_agent(), **self.extra_headers}
         combined_payload = f"{true_payload}|||{false_payload}"
 
-        control_samples = self.get_content_baseline(url, cookie, headers)
+        control_samples = self.get_content_baseline(url, cookie, headers, data_override=data_override)
         if not control_samples:
             return ScanResult(
                 url=url, payload=combined_payload, tested_url=url, method=self.method,
@@ -789,7 +842,7 @@ class BlindSQLi:
         # and the boolean thresholds below adapt accordingly instead of assuming a static page.
         if len(control_samples) >= 2:
             noise_floor = min(
-                self._similarity(control_samples[i][1], control_samples[j][1])
+                self._sim_for_mode(control_samples[i][1], control_samples[j][1])
                 for i in range(len(control_samples))
                 for j in range(i + 1, len(control_samples))
             )
@@ -798,8 +851,8 @@ class BlindSQLi:
 
         true_url = self._inject(url, true_payload)
         false_url = self._inject(url, false_payload)
-        true_data = self._inject_data(true_payload)
-        false_data = self._inject_data(false_payload)
+        true_data = self._inject_data(true_payload, data_override=data_override)
+        false_data = self._inject_data(false_payload, data_override=data_override)
 
         _, true_status, true_body, true_err = self._do_request(true_url, cookie, true_data, headers)
         _, false_status, false_body, false_err = self._do_request(false_url, cookie, false_data, headers)
@@ -812,8 +865,9 @@ class BlindSQLi:
                 error=(true_err or false_err),
             )
 
-        true_sim = max(self._similarity(true_body, cs[1]) for cs in control_samples)
-        false_sim = max(self._similarity(false_body, cs[1]) for cs in control_samples)
+        true_sim = max(self._sim_for_mode(true_body, cs[1]) for cs in control_samples)
+        false_sim = max(self._sim_for_mode(false_body, cs[1]) for cs in control_samples)
+        len_delta = abs(len(true_body or "") - len(false_body or ""))
 
         # TRUE must look like the normal/control page (within the page's own noise floor,
         # plus a small tolerance), AND the FALSE condition must diverge meaningfully
@@ -829,8 +883,8 @@ class BlindSQLi:
             _, true_status2, true_body2, true_err2 = self._do_request(true_url, cookie, true_data, headers)
             _, false_status2, false_body2, false_err2 = self._do_request(false_url, cookie, false_data, headers)
             if not true_err2 and not false_err2:
-                true_sim2 = max(self._similarity(true_body2, cs[1]) for cs in control_samples)
-                false_sim2 = max(self._similarity(false_body2, cs[1]) for cs in control_samples)
+                true_sim2 = max(self._sim_for_mode(true_body2, cs[1]) for cs in control_samples)
+                false_sim2 = max(self._sim_for_mode(false_body2, cs[1]) for cs in control_samples)
                 true_ok2 = true_sim2 >= max(noise_floor - 0.03, 0.80)
                 false_ok2 = false_sim2 <= max(noise_floor - 0.10, 0.0)
                 status_ok2 = (true_status2 != false_status2) and (true_status2 == baseline_status)
@@ -842,18 +896,26 @@ class BlindSQLi:
             status_code=true_status, response_time=None, mode="boolean",
             true_similarity=round(true_sim, 3), false_similarity=round(false_sim, 3),
             noise_floor=round(noise_floor, 3),
+            body_length_delta=len_delta, status_diverged=bool(status_diverges),
         )
 
-    def perform_request(self, url: str, payload: str, cookie: Optional[str]) -> ScanResult:
+    def perform_request(self, url: str, payload: str, cookie: Optional[str],
+                        data_override: Optional[str] = None) -> ScanResult:
         """Send one payload request, compare against baseline, and optionally re-confirm."""
         tested_url = self._inject(url, payload)
-        payload_data = self._inject_data(payload)
+        payload_data = self._inject_data(payload, data_override=data_override)
 
         # Baseline MUST be measured with clean headers. Building the header-injection
         # payload before this point would mean the "control" request already carries
         # the delay-triggering value, making delta ~0 even on a truly vulnerable header.
         base_headers = {"User-Agent": self.get_user_agent(), **self.extra_headers}
-        baseline = self.get_baseline(url, cookie, base_headers)
+        baseline = self.get_baseline(url, cookie, base_headers, data_override=data_override)
+        cache_key = url if data_override is None else f"{url}\x00{data_override}"
+        bstats = self._baseline_stats_cache.get(cache_key, {"median": baseline, "stddev": 0.0, "mad": 0.0})
+        if self.adaptive_baseline:
+            eff_threshold, eff_delta = ext.compute_adaptive_threshold(self.threshold, bstats)
+        else:
+            eff_threshold, eff_delta = self.threshold, self.threshold * 0.6
 
         headers = dict(base_headers)
         if self.header_name:
@@ -874,14 +936,15 @@ class BlindSQLi:
                 vulnerable=False, confirmed=False, status_code=None,
                 response_time=elapsed, baseline_time=baseline, delta=None,
                 timed_out=False, error=err,
+                baseline_stddev=bstats.get("stddev"), effective_threshold=eff_threshold,
             )
 
         if timed_out:
             delta = None
-            vulnerable = elapsed >= self.threshold
+            vulnerable = elapsed >= eff_threshold
         else:
             delta = round(elapsed - baseline, 3)
-            vulnerable = elapsed >= self.threshold and delta >= (self.threshold * 0.6)
+            vulnerable = elapsed >= eff_threshold and delta >= eff_delta
 
         # "confirmed" means an independent retest reproduced the delay. If --no-confirm
         # was used, no retest happened, so we must NOT claim confirmed=True - doing so
@@ -895,103 +958,143 @@ class BlindSQLi:
                 confirmed = True
             elif not err2:
                 delta2 = round(elapsed2 - baseline, 3)
-                confirmed = elapsed2 >= self.threshold and delta2 >= (self.threshold * 0.6)
+                confirmed = elapsed2 >= eff_threshold and delta2 >= eff_delta
 
         return ScanResult(
             url=url, payload=payload, tested_url=tested_url, method=self.method,
             vulnerable=vulnerable, confirmed=confirmed, status_code=status,
             response_time=elapsed, baseline_time=baseline, delta=delta,
             timed_out=timed_out, error=("Request timed out" if timed_out else None),
+            baseline_stddev=bstats.get("stddev"), effective_threshold=eff_threshold,
         )
 
-    def _handle_result(self, result: ScanResult) -> None:
-        self.report.total_tests += 1
-        self.report.results.append(result)
+    def _is_target_stopped(self, url: str) -> bool:
+        with self._result_lock:
+            return url in self._stopped_targets
 
-        # A non-vulnerable error (connection failure, non-timeout exception) tells us
-        # nothing - log and skip. A vulnerable result that happens to carry a timeout
-        # note must still flow through to the vulnerable branch below.
-        if result.error and not result.vulnerable:
-            self.logger.debug(f"{Color.DIM}✗ Error: {result.tested_url} -> {result.error}{Color.RESET}")
-            return
+    def _handle_result(self, result: ScanResult, save_checkpoint: bool = True, variant: str = "") -> None:
+        with self._result_lock:
+            self.report.total_tests += 1
+            self.report.results.append(result)
+            if save_checkpoint and self.checkpoint is not None:
+                self.checkpoint.record(result.url, result.payload, asdict(result), variant=variant)
+            if self._progress is not None:
+                self._progress.update(flagged=result.vulnerable, confirmed=result.confirmed)
 
-        if result.vulnerable:
-            self.report.vulnerabilities_found += 1
-            self.report.vulnerable_urls.append(result.tested_url)
-            timeout_note = " [response exceeded --timeout]" if result.timed_out else ""
+            # A non-vulnerable error (connection failure, non-timeout exception) tells us
+            # nothing - log and skip. A vulnerable result that happens to carry a timeout
+            # note must still flow through to the vulnerable branch below.
+            if result.error and not result.vulnerable:
+                self.logger.debug(f"{Color.DIM}✗ Error: {result.tested_url} -> {result.error}{Color.RESET}")
+                return
 
-            if result.mode == "boolean":
-                evidence = (
-                    f"true~baseline={result.true_similarity}, false~baseline={result.false_similarity}, "
-                    f"noise_floor={result.noise_floor}"
-                )
-            else:
-                delta_str = f", delta={result.delta}s" if result.delta is not None else ""
-                evidence = f"time={result.response_time}s, baseline={result.baseline_time}s{delta_str}"
+            if result.vulnerable:
+                self.report.vulnerabilities_found += 1
+                self.report.vulnerable_urls.append(result.tested_url)
+                timeout_note = " [response exceeded --timeout]" if result.timed_out else ""
 
-            if result.confirmed:
-                self.report.confirmed_vulnerabilities += 1
-                label = "CONFIRMED Boolean-Based SQLi" if result.mode == "boolean" else "CONFIRMED SQLi"
-                self.logger.info(
-                    f"{Color.GREEN}✓✓ {label}: {result.tested_url}{timeout_note} ({evidence}){Color.RESET}"
-                )
-                if self.telegram_token and self.telegram_chat_id:
-                    send_telegram_confirmed_alert(
-                        self.telegram_token, self.telegram_chat_id, result, self.logger
+                if result.mode == "boolean":
+                    evidence = (
+                        f"true~baseline={result.true_similarity}, false~baseline={result.false_similarity}, "
+                        f"noise_floor={result.noise_floor}"
                     )
-                if self.stop_on_confirm:
-                    self.logger.warning(
-                        f"{Color.YELLOW}--stop-on-confirm is set - a confirmed finding was hit, "
-                        f"halting further requests to this target.{Color.RESET}"
-                    )
-                    self._stop_event.set()
-            elif not self.confirm:
-                self.logger.info(
-                    f"{Color.YELLOW}⚠ FLAGGED (confirmation disabled, verify manually): "
-                    f"{result.tested_url}{timeout_note} ({evidence}){Color.RESET}"
-                )
-            else:
-                self.logger.info(
-                    f"{Color.YELLOW}✓ Possible SQLi (unconfirmed on retest): {result.tested_url}{timeout_note} "
-                    f"({evidence}){Color.RESET}"
-                )
-        else:
-            self.logger.debug(
-                f"{Color.RED}✗ Not vulnerable: {result.tested_url} "
-                f"(status={result.status_code}, time={result.response_time}s, "
-                f"baseline={result.baseline_time}s){Color.RESET}"
-            )
+                else:
+                    delta_str = f", delta={result.delta}s" if result.delta is not None else ""
+                    evidence = f"time={result.response_time}s, baseline={result.baseline_time}s{delta_str}"
 
-    def run(self, urls: List[str], payloads: List[str], cookie: Optional[str], threads: int) -> ScanReport:
+                if result.confirmed:
+                    self.report.confirmed_vulnerabilities += 1
+                    label = "CONFIRMED Boolean-Based SQLi" if result.mode == "boolean" else "CONFIRMED SQLi"
+                    self.logger.info(
+                        f"{Color.GREEN}✓✓ {label}: {result.tested_url}{timeout_note} ({evidence}){Color.RESET}"
+                    )
+                    if self.telegram_token and self.telegram_chat_id:
+                        send_telegram_confirmed_alert(
+                            self.telegram_token, self.telegram_chat_id, result, self.logger
+                        )
+                    if self.stop_on_confirm:
+                        self.logger.warning(
+                            f"{Color.YELLOW}--stop-on-confirm is set - a confirmed finding was hit, "
+                            f"halting further requests to this target.{Color.RESET}"
+                        )
+                        self._stop_event.set()
+                    elif self.stop_target_on_confirm:
+                        self._stopped_targets.add(result.url)
+                        self.logger.info(
+                            f"{Color.YELLOW}--stop-target-on-confirm: confirmed hit on {result.url}; "
+                            f"skipping remaining payloads for this target only.{Color.RESET}"
+                        )
+                elif not self.confirm:
+                    self.logger.info(
+                        f"{Color.YELLOW}⚠ FLAGGED (confirmation disabled, verify manually): "
+                        f"{result.tested_url}{timeout_note} ({evidence}){Color.RESET}"
+                    )
+                else:
+                    self.logger.info(
+                        f"{Color.YELLOW}✓ Possible SQLi (unconfirmed on retest): {result.tested_url}{timeout_note} "
+                        f"({evidence}){Color.RESET}"
+                    )
+            else:
+                self.logger.debug(
+                    f"{Color.RED}✗ Not vulnerable: {result.tested_url} "
+                    f"(status={result.status_code}, time={result.response_time}s, "
+                    f"baseline={result.baseline_time}s){Color.RESET}"
+                )
+
+    def run(self, urls: List[str], payloads: List[str], cookie: Optional[str], threads: int,
+            tasks: Optional[List[tuple]] = None) -> ScanReport:
         self.report.started_at = datetime.now().isoformat(timespec="seconds")
+        work_items = tasks if tasks is not None else [(u, None) for u in urls]
 
-        def dispatch(url: str, payload_line: str) -> Optional[ScanResult]:
-            if self._stop_event.is_set():
+        # Rehydrate prior results when resuming from a checkpoint
+        if self.checkpoint is not None and self.checkpoint.results:
+            valid_fields = set(ScanResult.__dataclass_fields__.keys())
+            for rdict in self.checkpoint.results:
+                filtered = {k: v for k, v in rdict.items() if k in valid_fields}
+                try:
+                    self._handle_result(ScanResult(**filtered), save_checkpoint=False)
+                except TypeError:
+                    continue
+
+        remaining = [
+            (url, data_ovr, payload)
+            for (url, data_ovr) in work_items
+            for payload in payloads
+            if self.checkpoint is None or not self.checkpoint.is_done(url, payload, variant=(data_ovr or ""))
+        ]
+        self._progress = ext.ProgressTracker(len(remaining), enabled=self.show_progress)
+
+        def dispatch(url: str, payload_line: str, data_ovr: Optional[str]) -> Optional[ScanResult]:
+            if self._stop_event.is_set() or self._is_target_stopped(url):
                 return None
             if self.mode == "boolean":
                 true_payload, _, false_payload = payload_line.partition("|||")
-                return self.perform_boolean_request(url, true_payload.strip(), false_payload.strip(), cookie)
-            return self.perform_request(url, payload_line, cookie)
+                if data_ovr is None:
+                    return self.perform_boolean_request(url, true_payload.strip(), false_payload.strip(), cookie)
+                return self.perform_boolean_request(
+                    url, true_payload.strip(), false_payload.strip(), cookie, data_override=data_ovr
+                )
+            if data_ovr is None:
+                return self.perform_request(url, payload_line, cookie)
+            return self.perform_request(url, payload_line, cookie, data_override=data_ovr)
 
         try:
             if threads <= 1:
-                for url in urls:
+                for url, data_ovr, payload in remaining:
                     if self._stop_event.is_set():
                         break
-                    for payload in payloads:
-                        if self._stop_event.is_set():
-                            break
-                        result = dispatch(url, payload)
-                        if result is not None:
-                            self._handle_result(result)
+                    if self._is_target_stopped(url):
+                        continue
+                    result = dispatch(url, payload, data_ovr)
+                    if result is not None:
+                        self._handle_result(result, variant=(data_ovr or ""))
             else:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as pool:
-                    futures = [
-                        pool.submit(dispatch, url, payload)
-                        for url in urls
-                        for payload in payloads
-                    ]
-                    for future in concurrent.futures.as_completed(futures):
+                    future_map = {
+                        pool.submit(dispatch, url, payload, data_ovr): (data_ovr or "")
+                        for (url, data_ovr, payload) in remaining
+                    }
+                    for future in concurrent.futures.as_completed(future_map):
                         if self._stop_event.is_set():
                             # A confirmed finding has already been hit; stop processing
                             # further results and cancel anything not yet started (some
@@ -999,14 +1102,17 @@ class BlindSQLi:
                             # background and be discarded - that's an acceptable
                             # trade-off for "stop ASAP" rather than a hard socket-level
                             # abort).
-                            for f in futures:
+                            for f in future_map:
                                 f.cancel()
                             break
                         result = future.result()
                         if result is not None:
-                            self._handle_result(result)
+                            self._handle_result(result, variant=future_map[future])
         except KeyboardInterrupt:
             self.logger.warning(f"{Color.YELLOW}Scan interrupted by user.{Color.RESET}")
+        finally:
+            if self.checkpoint is not None:
+                self.checkpoint.flush()
 
         self.report.finished_at = datetime.now().isoformat(timespec="seconds")
         return self.report
@@ -1109,6 +1215,48 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--report", help="Save a full JSON scan report to this file.")
     parser.add_argument("--csv-report", help="Save a full CSV scan report to this file.")
     parser.add_argument("--html-report", help="Save a styled HTML scan report to this file.")
+    parser.add_argument("--sarif-report", help="Save a redacted SARIF 2.1.0 report (GitHub Code Scanning / DefectDojo).")
+    parser.add_argument("--md-report", help="Save a triager-ready, redacted Markdown report.")
+    parser.add_argument("--allow-scope", action="append", default=[],
+                         help="Authorized host/wildcard/CIDR scope allow rule (repeatable, e.g. '*.example.com').")
+    parser.add_argument("--deny-scope", action="append", default=[],
+                         help="Scope deny rule taking precedence over allow rules (repeatable).")
+    parser.add_argument("--scope-file", default=None,
+                         help="File of scope rules (one per line; prefix with '!' for deny rules).")
+    parser.add_argument("--adaptive-baseline", action="store_true",
+                         help="Adjust timing thresholds dynamically using baseline stddev/MAD to curb jitter false positives.")
+    parser.add_argument("--smart-normalize", action="store_true",
+                         help="Strip UUIDs, ISO timestamps, CSRF hidden values, long hex strings & HTML comments in boolean mode.")
+    parser.add_argument("--rate-limit", type=float, default=0.0,
+                         help="Maximum requests per second globally across all threads (0 = unlimited).")
+    parser.add_argument("--delay", type=float, default=0.0,
+                         help="Fixed sleep delay (seconds) added before each request.")
+    parser.add_argument("--jitter", type=float, default=0.0,
+                         help="Random jitter [0, JITTER] seconds added to --delay before each request.")
+    parser.add_argument("--auto-params", action="store_true",
+                         help="Automatically expand multi-parameter query strings and POST form/JSON bodies with FUZZ.")
+    parser.add_argument("--max-params", type=int, default=20,
+                         help="Maximum parameters expanded per URL/body under --auto-params. Default: 20.")
+    parser.add_argument("--stop-target-on-confirm", action="store_true",
+                         help="Stop remaining payloads for a confirmed URL while continuing other targets in -l.")
+    parser.add_argument("--checkpoint", default=None,
+                         help="Path to atomic JSON checkpoint file to save scan progress.")
+    parser.add_argument("--resume", action="store_true",
+                         help="Resume an interrupted scan from --checkpoint (verifies target/payload signature).")
+    parser.add_argument("--profile", default=None,
+                         help="Load safe, credential-free defaults from ~/.blindstrike/profiles/<name>.json.")
+    parser.add_argument("--save-profile", default=None,
+                         help="Save current safe scan tuning options (never cookies/tokens) as a reusable profile.")
+    parser.add_argument("--dry-run", action="store_true",
+                         help="Print resolved scope, expanded targets & request estimate without sending any HTTP requests.")
+    parser.add_argument("--no-progress", action="store_true",
+                         help="Disable periodic progress/ETA status lines on stderr.")
+    parser.add_argument("--doctor", action="store_true",
+                         help="Check Python environment, dependencies, payload packs, profiles & Telegram token format.")
+    parser.add_argument("--json", action="store_true",
+                         help="Emit JSON output (for --doctor, --self-test, or --dry-run).")
+    parser.add_argument("--self-test", action="store_true",
+                         help="Run offline end-to-end verification against an ephemeral 127.0.0.1 mock server.")
     parser.add_argument("--telegram-token", default=None,
                          help="Telegram bot token. When set with --telegram-chat-id (or via the "
                               "BLINDSTRIKE_TELEGRAM_TOKEN/BLINDSTRIKE_TELEGRAM_CHAT_ID env vars, or a "
@@ -1487,17 +1635,81 @@ def print_summary_table(report: ScanReport, mode: str) -> None:
     print(f"{accent}└{'─' * (inner_w + 2)}┘{Color.RESET}")
 
 
+def _apply_profile_defaults(parser: argparse.ArgumentParser, args: argparse.Namespace,
+                            profile_data: Dict, argv: List[str]) -> argparse.Namespace:
+    """Apply saved profile settings only for flags not explicitly passed on the CLI."""
+    explicit_dests = set()
+    for action in parser._actions:
+        if any(tok == opt or tok.startswith(opt + "=") for tok in argv for opt in action.option_strings):
+            explicit_dests.add(action.dest)
+    for key, val in profile_data.items():
+        if key not in explicit_dests and hasattr(args, key):
+            setattr(args, key, val)
+    return args
+
+
 def main() -> int:
     parser = build_arg_parser()
     args = parser.parse_args()
 
-    if not args.url and not args.url_list and not args.payloads and len(sys.argv) == 1:
-        args = interactive_prompt()
-
     if args.no_color:
         Color.disable()
 
-    if not args.no_banner:
+    if args.doctor:
+        doc = ext.run_doctor(
+            version=__version__,
+            config_dir=CONFIG_DIR,
+            config_path=CONFIG_PATH,
+            token_validator=_telegram_token_looks_valid,
+            payloads_dir="payloads",
+        )
+        if args.json:
+            print(json.dumps(doc, indent=2))
+        else:
+            print(f"{__tool__} v{__version__} Doctor | healthy={doc['healthy']}")
+            print(f"  Python={doc['python']} requests={doc['requests_version']} urllib3={doc['urllib3_version']}")
+            print(f"  Payloads OK={doc['payloads_ok']} ({len(doc['payload_packs'])} packs)")
+            print(f"  Telegram saved={doc['telegram_config_present']} valid_format={doc['telegram_token_format_valid']}")
+            print(f"  Saved profiles: {', '.join(doc['saved_profiles']) or '(none)'}")
+        return 0 if doc["healthy"] else 1
+
+    if args.self_test:
+        st_logger = logging.getLogger("blindstrike.selftest")
+        st_logger.handlers.clear()
+        st_logger.setLevel(logging.CRITICAL)
+        st_logger.addHandler(logging.NullHandler())
+        res = ext.run_self_test(BlindSQLi, st_logger)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"{__tool__} v{__version__} Self-Test (127.0.0.1:{res['port']}) | passed={res['passed']}")
+            for k, v in res["checks"].items():
+                print(f"  [{'PASS' if v else 'FAIL'}] {k}")
+        return 0 if res["passed"] else 1
+
+    if not args.url and not args.url_list and not args.payloads and len(sys.argv) == 1:
+        args = interactive_prompt()
+
+    # Load optional credential-free profile before validation
+    if getattr(args, "profile", None):
+        try:
+            pdata = ext.load_profile(args.profile, CONFIG_DIR)
+            args = _apply_profile_defaults(parser, args, pdata, sys.argv[1:])
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"{Color.RED}Profile error: {exc}{Color.RESET}", file=sys.stderr)
+            return 1
+
+    if getattr(args, "save_profile", None):
+        try:
+            ppath = ext.save_profile(args.save_profile, CONFIG_DIR, args)
+            print(f"{Color.GREEN}Saved profile to {ppath} (credentials excluded).{Color.RESET}")
+            if not args.url and not args.url_list and not args.payloads:
+                return 0
+        except (OSError, ValueError) as exc:
+            print(f"{Color.RED}Failed to save profile: {exc}{Color.RESET}", file=sys.stderr)
+            return 1
+
+    if not args.no_banner and not (getattr(args, "dry_run", False) and getattr(args, "json", False)):
         print_banner()
 
     logger = build_logger(args.verbose, args.log_file)
@@ -1574,6 +1786,42 @@ def main() -> int:
         logger.error(f"{Color.RED}No valid target URL(s) provided. Use -u or -l.{Color.RESET}")
         return 1
 
+    # Feature 1: Scope allow/deny filtering before any payload/baseline request
+    allow_scope = getattr(args, "allow_scope", []) or []
+    deny_scope = getattr(args, "deny_scope", []) or []
+    scope_file = getattr(args, "scope_file", None)
+    if scope_file:
+        if not os.path.isfile(scope_file):
+            logger.error(f"{Color.RED}Scope file not found: {scope_file}{Color.RESET}")
+            return 1
+        guard = ext.ScopeGuard.from_file(scope_file, extra_allow=allow_scope, extra_deny=deny_scope)
+    else:
+        guard = ext.ScopeGuard(allow=allow_scope, deny=deny_scope)
+    raw_urls = list(urls)
+    urls, blocked_urls = guard.filter_urls(urls)
+    if blocked_urls:
+        logger.warning(
+            f"{Color.YELLOW}ScopeGuard blocked {len(blocked_urls)} out-of-scope target(s).{Color.RESET}"
+        )
+    if not urls:
+        logger.error(f"{Color.RED}All targets were excluded by scope rules.{Color.RESET}")
+        return 1
+
+    # Feature 5: Optional multi-parameter FUZZ expansion
+    tasks = None
+    if getattr(args, "auto_params", False):
+        max_p = getattr(args, "max_params", 20)
+        expanded_urls: List[str] = []
+        for u in urls:
+            expanded_urls.extend(ext.expand_url_params(u, fuzz_marker=FUZZ_MARKER, max_params=max_p))
+        if args.data and FUZZ_MARKER not in args.data and args.method in ("POST", "PUT", "PATCH"):
+            body_variants = ext.expand_body_params(args.data, fuzz_marker=FUZZ_MARKER, max_params=max_p)
+            tasks = [(u, b) for u in expanded_urls for b in body_variants]
+            urls = [u for u, _ in tasks]
+        else:
+            urls = expanded_urls
+            tasks = [(u, None) for u in urls]
+
     try:
         payloads = scanner.read_lines(args.payloads)
     except OSError as exc:
@@ -1594,6 +1842,52 @@ def main() -> int:
             )
             return 1
 
+    # Feature 10: Dry-run preview (zero network requests)
+    if getattr(args, "dry_run", False):
+        plan = ext.build_dry_run_plan(
+            raw_urls=raw_urls,
+            in_scope_urls=[u for u in raw_urls if u not in blocked_urls],
+            blocked_urls=blocked_urls,
+            expanded_urls=urls,
+            payload_count=len(payloads),
+            baseline_samples=args.baseline_samples,
+            confirm=not args.no_confirm,
+            rate_limit=getattr(args, "rate_limit", 0.0),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(plan, indent=2))
+        else:
+            print(f"{Color.CYAN}DRY-RUN PLAN (zero HTTP requests sent){Color.RESET}")
+            for k, v in plan.items():
+                if not k.startswith("sample_"):
+                    print(f"  {k}: {v}")
+        return 0
+
+    # Feature 6: Atomic checkpoint & signature-verified resume
+    cp_store = None
+    if getattr(args, "checkpoint", None):
+        sig = ext.compute_scan_signature(
+            urls=urls, payloads=payloads, mode=args.mode, method=args.method,
+            threshold=args.threshold, header_name=args.header_name, data=args.data,
+        )
+        try:
+            cp_store = ext.CheckpointStore(args.checkpoint, signature=sig, resume=bool(getattr(args, "resume", False)))
+        except (OSError, ValueError, json.JSONDecodeError) as exc:
+            logger.error(f"{Color.RED}Checkpoint error: {exc}{Color.RESET}")
+            return 1
+
+    # Attach Wave-next runtime controls to scanner
+    scanner.adaptive_baseline = bool(getattr(args, "adaptive_baseline", False))
+    scanner.smart_normalize = bool(getattr(args, "smart_normalize", False))
+    scanner.rate_limiter = ext.RateLimiter(
+        rate_limit=getattr(args, "rate_limit", 0.0),
+        delay=getattr(args, "delay", 0.0),
+        jitter=getattr(args, "jitter", 0.0),
+    )
+    scanner.stop_target_on_confirm = bool(getattr(args, "stop_target_on_confirm", False))
+    scanner.checkpoint = cp_store
+    scanner.show_progress = not bool(getattr(args, "no_progress", False)) and sys.stderr.isatty()
+
     inject_point = "header:" + args.header_name if args.header_name else (
         "body(FUZZ)" if args.data and FUZZ_MARKER in args.data else
         "url(FUZZ)" if any(FUZZ_MARKER in u for u in urls) else "url(append)"
@@ -1605,7 +1899,7 @@ def main() -> int:
         f"| threshold={args.threshold}s | confirm={not args.no_confirm}{Color.RESET}"
     )
 
-    report = scanner.run(urls=urls, payloads=payloads, cookie=args.cookie, threads=args.threads)
+    report = scanner.run(urls=urls, payloads=payloads, cookie=args.cookie, threads=args.threads, tasks=tasks)
 
     print_summary_table(report, args.mode)
 
@@ -1616,7 +1910,7 @@ def main() -> int:
         except OSError as exc:
             logger.error(f"{Color.RED}Failed to save vulnerable URLs: {exc}{Color.RESET}")
 
-    saved_reports: Dict[str, str] = {"json": "", "csv": "", "html": ""}
+    saved_reports: Dict[str, str] = {"json": "", "csv": "", "html": "", "sarif": "", "markdown": ""}
 
     if args.report:
         try:
@@ -1644,6 +1938,22 @@ def main() -> int:
             saved_reports["html"] = args.html_report
         except OSError as exc:
             logger.error(f"{Color.RED}Failed to save HTML report: {exc}{Color.RESET}")
+
+    if getattr(args, "sarif_report", None):
+        try:
+            report.to_sarif(out_path=args.sarif_report)
+            logger.info(f"{Color.GREEN}SARIF report saved to {args.sarif_report}{Color.RESET}")
+            saved_reports["sarif"] = args.sarif_report
+        except OSError as exc:
+            logger.error(f"{Color.RED}Failed to save SARIF report: {exc}{Color.RESET}")
+
+    if getattr(args, "md_report", None):
+        try:
+            report.to_markdown(out_path=args.md_report)
+            logger.info(f"{Color.GREEN}Markdown report saved to {args.md_report}{Color.RESET}")
+            saved_reports["markdown"] = args.md_report
+        except OSError as exc:
+            logger.error(f"{Color.RED}Failed to save Markdown report: {exc}{Color.RESET}")
 
     if telegram_token and telegram_chat_id:
         send_telegram_notification(telegram_token, telegram_chat_id, report, args.mode, urls, saved_reports, logger)
