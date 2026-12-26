@@ -211,6 +211,21 @@ def _ui_palette() -> Dict[str, str]:
     }
 
 
+_ASCII_UI_FALLBACK = str.maketrans({
+    "╭": "+", "╮": "+", "╰": "+", "╯": "+", "─": "-", "│": "|",
+    "✓": "OK", "●": "*", "○": "o", "·": "|", "—": "-",
+})
+
+
+def _ui_safe(text: str) -> str:
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(enc)
+        return text
+    except (UnicodeEncodeError, LookupError):
+        return text.translate(_ASCII_UI_FALLBACK).encode(enc, errors="replace").decode(enc, errors="replace")
+
+
 def _ui_box(title: str, lines: List[str], bcol_key: str = "C") -> None:
     pal = _ui_palette()
     bcol, rst = pal[bcol_key], pal["RST"]
@@ -219,11 +234,11 @@ def _ui_box(title: str, lines: List[str], bcol_key: str = "C") -> None:
     inner = wbox - 2
     t_clean = f" {title} " if title else ""
     pad_top = max(0, inner - _vis_len(t_clean) - 2)
-    print(f"  {bcol}╭──{t_clean}{'─' * pad_top}╮{rst}")
+    print(_ui_safe(f"  {bcol}╭──{t_clean}{'─' * pad_top}╮{rst}"))
     for ln in lines:
         pad = max(0, inner - _vis_len(ln) - 2)
-        print(f"  {bcol}│{rst}  {ln}{' ' * pad}{bcol}│{rst}")
-    print(f"  {bcol}╰{'─' * inner}╯{rst}")
+        print(_ui_safe(f"  {bcol}│{rst}  {ln}{' ' * pad}{bcol}│{rst}"))
+    print(_ui_safe(f"  {bcol}╰{'─' * inner}╯{rst}"))
 
 
 BANNER = r"""
@@ -1911,10 +1926,10 @@ def print_summary_table(report: ScanReport, mode: str) -> None:
     inner_w = label_w + value_w + 3
 
     print()
-    print(f"  {accent}╭─ SCAN COMPLETE {'─' * max(0, inner_w - 14)}╮{Color.RESET}")
+    print(_ui_safe(f"  {accent}╭─ SCAN COMPLETE {'─' * max(0, inner_w - 14)}╮{Color.RESET}"))
     for label, value in rows:
-        print(f"  {accent}│{Color.RESET} {label.ljust(label_w)} : {value.ljust(value_w)} {accent}│{Color.RESET}")
-    print(f"  {accent}╰{'─' * (inner_w + 2)}╯{Color.RESET}")
+        print(_ui_safe(f"  {accent}│{Color.RESET} {label.ljust(label_w)} : {value.ljust(value_w)} {accent}│{Color.RESET}"))
+    print(_ui_safe(f"  {accent}╰{'─' * (inner_w + 2)}╯{Color.RESET}"))
 
 
 def _apply_profile_defaults(parser: argparse.ArgumentParser, args: argparse.Namespace,
