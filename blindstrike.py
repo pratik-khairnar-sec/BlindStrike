@@ -235,14 +235,14 @@ BANNER = r"""
 """
 
 
-def build_logger(verbose: bool, log_file: Optional[str]) -> logging.Logger:
+def build_logger(verbose: bool, log_file: Optional[str], stream: Any = None) -> logging.Logger:
     logger = logging.getLogger("blindstrike")
     logger.setLevel(logging.DEBUG if verbose else logging.INFO)
     logger.handlers.clear()
 
     fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s", "%H:%M:%S")
 
-    stream_handler = logging.StreamHandler(sys.stdout)
+    stream_handler = logging.StreamHandler(stream if stream is not None else sys.stdout)
     stream_handler.setFormatter(fmt)
     logger.addHandler(stream_handler)
 
@@ -1672,36 +1672,6 @@ def interactive_prompt() -> argparse.Namespace:
         print(f"{Color.YELLOW}Your saved Telegram token doesn't look valid (this usually causes a "
               f"404 from Telegram) - let's re-enter it.{Color.RESET}")
         telegram_token = telegram_chat_id = None
-    if scanner.jsonl_writer is not None:
-        scanner.jsonl_writer.close()
-
-    if getattr(args, "junit_report", None):
-        try:
-            report.to_junit(out_path=args.junit_report)
-            logger.info(f"{Color.GREEN}JUnit XML report saved to {args.junit_report}{Color.RESET}")
-            saved_reports["junit"] = args.junit_report
-        except OSError as exc:
-            logger.error(f"{Color.RED}Failed to save JUnit report: {exc}{Color.RESET}")
-
-    if getattr(args, "compare", None):
-        try:
-            cmp_res = bsrep.compare_reports(args.compare, report)
-            logger.info(
-                f"{Color.CYAN}Regression Diff: NEW={cmp_res['new_count']} "
-                f"FIXED={cmp_res['fixed_count']} PERSISTENT={cmp_res['persistent_count']}{Color.RESET}"
-            )
-        except (OSError, ValueError) as exc:
-            logger.error(f"{Color.RED}Failed to compare reports: {exc}{Color.RESET}")
-
-    if scanner.plugin_registry is not None and scanner.plugin_registry.exporters:
-        scanner.plugin_registry.run_exporters(report, getattr(args, "plugin_out", "plugin_reports"))
-
-    if getattr(args, "webhook_url", None):
-        ok_wh = bsrep.send_webhook_notification(
-            args.webhook_url, report, kind=getattr(args, "webhook_kind", "slack")
-        )
-        logger.info(f"{Color.GREEN if ok_wh else Color.YELLOW}Webhook notification {'sent' if ok_wh else 'failed'}.{Color.RESET}")
-
     if telegram_token and telegram_chat_id:
         if not _ask_yn(f"Send results to your saved Telegram bot ({telegram_source} credentials)?", default=True):
             telegram_token = telegram_chat_id = None
@@ -2050,7 +2020,7 @@ def main() -> int:
     if not banner_shown and not args.no_banner and not (getattr(args, "dry_run", False) and getattr(args, "json", False)):
         print_banner()
 
-    logger = build_logger(args.verbose, args.log_file)
+    logger = build_logger(args.verbose, args.log_file, stream=(sys.stderr if getattr(args, "json", False) else sys.stdout))
 
     if args.threads < 0 or args.threads > 20:
         logger.error(f"{Color.RED}--threads must be between 0 and 20.{Color.RESET}")
@@ -2185,6 +2155,21 @@ def main() -> int:
             )
             return 1
 
+    # Feature #10/#11: nested JSON / XML / cookie expansion (runs BEFORE --dry-run & checkpoint signature!)
+    if getattr(args, "nested_json", False) and args.data and FUZZ_MARKER not in args.data:
+        nj = bsimp.expand_nested_json(args.data, fuzz_marker=FUZZ_MARKER, max_params=getattr(args, "max_params", 20))
+        if nj:
+            tasks = [(u, b) for u in urls for _, b in nj]
+            urls = [u for u, _ in tasks]
+    elif getattr(args, "expand_xml", False) and args.data and FUZZ_MARKER not in args.data:
+        xv = bsimp.expand_xml_params(args.data, fuzz_marker=FUZZ_MARKER, max_params=getattr(args, "max_params", 20))
+        if xv:
+            tasks = [(u, b) for u in urls for _, b in xv]
+            urls = [u for u, _ in tasks]
+    elif getattr(args, "expand_cookies", False) and args.cookie:
+        cv = bsimp.expand_cookie_params(args.cookie, fuzz_marker=FUZZ_MARKER)
+        logger.info(f"{Color.CYAN}Cookie expansion identified {len(cv)} non-protected cookie parameter(s).{Color.RESET}")
+
     # Feature 10: Dry-run preview (zero network requests)
     if getattr(args, "dry_run", False):
         plan = ext.build_dry_run_plan(
@@ -2218,21 +2203,6 @@ def main() -> int:
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             logger.error(f"{Color.RED}Checkpoint error: {exc}{Color.RESET}")
             return 1
-
-    # Feature #10/#11: nested JSON / XML / cookie expansion alongside --auto-params
-    if getattr(args, "nested_json", False) and args.data and FUZZ_MARKER not in args.data:
-        nj = bsimp.expand_nested_json(args.data, fuzz_marker=FUZZ_MARKER, max_params=getattr(args, "max_params", 20))
-        if nj:
-            tasks = [(u, b) for u in urls for _, b in nj]
-            urls = [u for u, _ in tasks]
-    elif getattr(args, "expand_xml", False) and args.data and FUZZ_MARKER not in args.data:
-        xv = bsimp.expand_xml_params(args.data, fuzz_marker=FUZZ_MARKER, max_params=getattr(args, "max_params", 20))
-        if xv:
-            tasks = [(u, b) for u in urls for _, b in xv]
-            urls = [u for u, _ in tasks]
-    elif getattr(args, "expand_cookies", False) and args.cookie:
-        cv = bsimp.expand_cookie_params(args.cookie, fuzz_marker=FUZZ_MARKER)
-        logger.info(f"{Color.CYAN}Cookie expansion identified {len(cv)} non-protected cookie parameter(s).{Color.RESET}")
 
     # Attach Wave-next & v8.0.0 runtime controls to scanner
     scanner.adaptive_baseline = bool(getattr(args, "adaptive_baseline", False))

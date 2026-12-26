@@ -391,6 +391,22 @@ class TestV8CLIIntegration(unittest.TestCase):
             self.assertEqual(v.returncode, 0, v.stderr)
             self.assertTrue(json.loads(v.stdout)["valid"])
 
+    def test_interactive_wizard_completes_without_nameerror(self):
+        """Regression test: interactive_prompt() must execute cleanly with zero NameError."""
+        with tempfile.TemporaryDirectory() as td:
+            orig_dir, orig_path = blindstrike.CONFIG_DIR, blindstrike.CONFIG_PATH
+            blindstrike.CONFIG_DIR = td
+            blindstrike.CONFIG_PATH = os.path.join(td, "config.json")
+            try:
+                answers = iter(["http://127.0.0.1:9/?id=1", "1", "2", "0", "y", "n", "n", "n", "n"])
+                with mock.patch("builtins.input", side_effect=lambda *a, **k: next(answers)):
+                    ns = blindstrike.interactive_prompt()
+                self.assertEqual(ns.url, "http://127.0.0.1:9/?id=1")
+                self.assertEqual(ns.mode, "time")
+                self.assertTrue(ns.stop_on_confirm)
+            finally:
+                blindstrike.CONFIG_DIR, blindstrike.CONFIG_PATH = orig_dir, orig_path
+
 
 if __name__ == "__main__":
     unittest.main()

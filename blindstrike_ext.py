@@ -204,11 +204,12 @@ def compute_timing_stats(samples: Sequence[float]) -> Dict[str, float]:
 def compute_adaptive_threshold(base_threshold: float, stats: Dict[str, float]) -> Tuple[float, float]:
     """Return (effective_total_threshold, effective_min_delta) accounting for baseline jitter.
 
-    Uses the larger of the configured threshold and median + 3 * max(stddev, MAD*1.4826, 0.25)
-    so noisy endpoints do not produce false positives from normal latency spikes.
+    Uses the larger of the configured threshold and median + 3 * max(stddev, MAD*1.4826, 0.05)
+    so noisy endpoints do not produce false positives from normal latency spikes while fast
+    low-jitter endpoints remain sensitive to short verification delays.
     """
     med = float(stats.get("median", 0.0))
-    spread = max(float(stats.get("stddev", 0.0)), float(stats.get("mad", 0.0)) * 1.4826, 0.25)
+    spread = max(float(stats.get("stddev", 0.0)), float(stats.get("mad", 0.0)) * 1.4826, 0.05)
     eff_total = round(max(float(base_threshold), med + 3.0 * spread), 3)
     eff_delta = round(max(float(base_threshold) * 0.6, 3.0 * spread), 3)
     return eff_total, eff_delta
