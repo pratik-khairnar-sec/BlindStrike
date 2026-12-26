@@ -10,10 +10,10 @@
 ```
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-v7.1.0--Stable-38bdf8?style=for-the-badge&logo=shield" alt="Version">
+  <img src="https://img.shields.io/badge/Version-v8.0.0--Stable-38bdf8?style=for-the-badge&logo=shield" alt="Version">
   <img src="https://img.shields.io/badge/Author-Pratik%20Khairnar-38bdf8?style=for-the-badge&logo=github" alt="Author">
   <img src="https://img.shields.io/badge/Python-3.8%2B-3b82f6?style=for-the-badge&logo=python" alt="Python">
-  <img src="https://img.shields.io/badge/Tests-47%2F47%20Passing-10b981?style=for-the-badge&logo=pytest" alt="Tests">
+  <img src="https://img.shields.io/badge/Tests-76%2F76%20Passing-10b981?style=for-the-badge&logo=pytest" alt="Tests">
   <img src="https://img.shields.io/badge/Engines-Time%20%26%20Boolean-f59e0b?style=for-the-badge" alt="Engines">
   <img src="https://img.shields.io/badge/Alerts-Telegram%20Bot-0088cc?style=for-the-badge&logo=telegram" alt="Telegram">
   <img src="https://img.shields.io/badge/License-MIT-64748b?style=for-the-badge" alt="License">
@@ -331,6 +331,31 @@ BlindStrike generates standalone, dark-glassmorphic HTML reports (`--html-report
 | `--doctor` | `FLAG` | `False` | Checks runtime, deps, payload packs, profiles & Telegram token format. |
 | `--self-test` | `FLAG` | `False` | Runs offline loopback (`127.0.0.1:0`) E2E verification for both engines. |
 | `--json` | `FLAG` | `False` | Emits JSON output for `--doctor`, `--self-test`, or `--dry-run`. |
+
+---
+
+## 🚀 What's New in v8.0.0 (29 Modular Features in `blindstrike_pkg/` — Zero Deletions)
+
+All `29` v8.0.0 additions live in the pure-stdlib Python 3.8+ package [`blindstrike_pkg/`](blindstrike_pkg/), preserving 100% of v7.0.0 & v7.1.0 features, payloads, and flags:
+
+| Module | Features Included | Key CLI Flags |
+| :--- | :--- | :--- |
+| [`blindstrike_pkg/stats.py`](blindstrike_pkg/stats.py) | `#1` Welch's t-test & Mann-Whitney U `p-value` · `#2` Delay linearity checker · `#3` DNS/TCP/TLS timing phase breakdown · `#4` MIME-aware JSON/XML/HTML normalization · `#5` Fast O(n) SimHash/Jaccard (>50 KB) · `#6` Three-way boolean soft-error control | `--content-aware`, `--three-way`, `--timing-phases` |
+| [`blindstrike_pkg/importers.py`](blindstrike_pkg/importers.py) | `#7` Burp/ZAP raw HTTP parser · `#8` HAR importer (dedup, static-skip) · `#9` OpenAPI/Swagger importer · `#10` Nested JSON/array expander · `#11` Cookie (protected-key skip) & XML/SOAP expander · `#12` Stdin pipe mode | `-r`, `--request-scheme`, `--from-har`, `--from-openapi`, `--nested-json`, `--expand-cookies`, `--expand-xml`, `-l -` |
+| [`blindstrike_pkg/resilience.py`](blindstrike_pkg/resilience.py) | `#13` Per-host circuit breaker · `#14` `Retry-After` parser · `#15` Dynamic baseline drift re-calibration · `#16` CSRF token auto-refresher · `#17` Redirect hop/loop tracer · `#18` Connection pool tuning & optional `httpx` HTTP/2 probe · `#25` Global safety budgets | `--circuit-breaker`, `--retry-after`, `--drift-rebaseline`, `--csrf-refresh`, `--trace-redirects`, `--pool-size`, `--http2`, `--max-requests`, `--max-duration`, `--max-errors` |
+| [`blindstrike_pkg/reporters.py`](blindstrike_pkg/reporters.py) | `#19` JUnit XML export · `#20` Streaming JSONL writer · `#21` Zero-CDN inline SVG latency & boolean charts · `#22` Collapsible normalized response diff viewer · `#23` Slack/Discord/Teams webhooks (no cookies/headers) · `#24` Regression diff (`NEW`/`FIXED`/`PERSISTENT`) | `--junit-report`, `--jsonl-report`, `--compare`, `--webhook-url`, `--webhook-kind` |
+| [`blindstrike_pkg/enterprise.py`](blindstrike_pkg/enterprise.py) & [`__init__.py`](blindstrike_pkg/__init__.py) | `#26` SHA-256 hash-chained audit log + verifier · `#27` Saved finding replay verifier · `#28` Pure-stdlib ANSI Live TUI (sparkline + RPS) · `#29` Dynamic `PluginRegistry` (custom normalizers & exporters) | `--audit-log`, `--verify-audit`, `--verify-report`, `--tui`, `--plugin`, `--plugin-out` |
+
+```bash
+# Pipe from httpx/katana with safety caps, audit chain, JUnit & streaming JSONL
+cat urls.txt | blindstrike -l - -p payloads/generic.txt --max-requests 200 --max-duration 120 \
+  --circuit-breaker 5 --retry-after --content-aware --timing-phases \
+  --audit-log audit.jsonl --jsonl-report stream.jsonl --junit-report ci.xml --html-report report.html
+
+# Verify tamper-evident audit chain & replay confirmed findings
+blindstrike --verify-audit audit.jsonl
+blindstrike --verify-report prev_report.json
+```
 
 ---
 

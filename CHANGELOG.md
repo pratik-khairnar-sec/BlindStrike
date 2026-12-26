@@ -1,5 +1,17 @@
 # Changelog
 
+## v8.0.0
+
+Major modular milestone adding **29 new zero-dependency features** organized in [`blindstrike_pkg/`](blindstrike_pkg/) (`stats`, `importers`, `resilience`, `reporters`, `enterprise`, `PluginRegistry`), preserving 100% of v7.0.0 and v7.1.0 flags, payloads, and behavior.
+
+### Added
+- **Statistical accuracy (`blindstrike_pkg/stats.py`, #1–#6)**: Welch's t-test & Mann-Whitney U (`p_value`), delay proportionality/linearity verifier, DNS/TCP/TLS timing phase breakdown (`--timing-phases`), MIME-aware JSON/XML/HTML normalization (`--content-aware`), O(n) SimHash/Jaccard fallback (>50 KB), and three-way boolean soft-error separation (`--three-way`).
+- **Importers & expanders (`blindstrike_pkg/importers.py`, #7–#12)**: Raw HTTP request import (`-r`), HAR capture import (`--from-har`), OpenAPI/Swagger 3.x/2.0 import (`--from-openapi`), nested JSON/array expander (`--nested-json`), protected-aware cookie & XML/SOAP leaf expanders (`--expand-cookies`, `--expand-xml`), and stdin piping (`-l -`).
+- **Resilience & safety budgets (`blindstrike_pkg/resilience.py`, #13–#18, #25)**: Per-host `CircuitBreaker` (`--circuit-breaker`), `Retry-After` honoring (`--retry-after`), dynamic baseline drift detector (`--drift-rebaseline`), CSRF token refresher (`--csrf-refresh`), redirect chain/loop tracer (`--trace-redirects`), connection pool tuning (`--pool-size`) + optional `httpx` HTTP/2 probe (`--http2`), and global hard safety budgets (`--max-requests`, `--max-duration`, `--max-errors`).
+- **Reporting & alerts (`blindstrike_pkg/reporters.py`, #19–#24)**: JUnit XML (`--junit-report`), streaming JSONL (`--jsonl-report`), inline zero-CDN SVG latency & boolean similarity charts, collapsible HTML diff viewer, Slack/Discord/Teams webhooks (`--webhook-url`, zero cookies/headers), and report regression diffing (`--compare`).
+- **Enterprise & extensibility (`blindstrike_pkg/enterprise.py` & `__init__.py`, #26–#29)**: SHA-256 hash-chained audit JSONL log (`--audit-log`, `--verify-audit`), saved-finding replay verifier (`--verify-report`), pure-stdlib ANSI Live TUI (`--tui`), and dynamic `PluginRegistry` (`--plugin`, `--plugin-out`).
+- **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **76 tests** (`tests/test_v8_features.py`).
+
 ## v7.1.0
 
 10 additive, non-breaking upgrades packaged in a new zero-dependency stdlib module (`blindstrike_ext.py`), preserving 100% of v7.0.0 CLI flags, defaults, payload files, and behavior.

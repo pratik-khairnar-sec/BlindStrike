@@ -3,8 +3,9 @@ from setuptools import setup
 
 setup(
     name="blindstrike",
-    version="7.1.0",
+    version="8.0.0",
     py_modules=["blindstrike", "blindstrike_ext"],
+    packages=["blindstrike_pkg"],
     install_requires=[
         "requests>=2.31.0",
         "urllib3>=2.0.0",
