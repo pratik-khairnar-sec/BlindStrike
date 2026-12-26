@@ -794,6 +794,7 @@ def run_doctor(
         "telegram_token_format_valid": tg_valid,
         "saved_profiles": list_profiles(config_dir),
         "healthy": ok,
+        "ok": ok,
     }
 
 
@@ -866,7 +867,8 @@ def run_self_test(scanner_cls: Any, logger: Any) -> Dict[str, Any]:
             "boolean_smart_normalize_confirms": b_rep.confirmed_vulnerabilities == 1,
             "boolean_clean_zero_fp": bc_rep.vulnerabilities_found == 0,
         }
-        return {"port": port, "checks": checks, "passed": all(checks.values())}
+        passed = all(checks.values())
+        return {"port": port, "checks": checks, "passed": passed, "ok": passed}
     finally:
         server.shutdown()
         server.server_close()

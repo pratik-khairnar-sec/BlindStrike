@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List
 __all__ = [
     "PluginRegistry",
     "discovery",
+    "report_models",
     "stats",
     "resilience",
     "importers",

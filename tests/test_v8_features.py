@@ -382,7 +382,19 @@ class TestV8CLIIntegration(unittest.TestCase):
         self.assertEqual(d.returncode, 0, d.stderr)
         dj = json.loads(d.stdout)
         self.assertEqual(dj["version"], "8.0.0")
+        self.assertTrue(dj["ok"])
         self.assertIn("enterprise", dj["v8_modules"])
+
+        st_proc = subprocess.run([sys.executable, script, "--self-test", "--json"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(st_proc.returncode, 0, st_proc.stderr)
+        stj = json.loads(st_proc.stdout)
+        self.assertTrue(stj["ok"])
+        self.assertTrue(stj["passed"])
+
+        # Modular extraction compatibility check
+        from blindstrike_pkg import report_models
+        self.assertIs(blindstrike.ScanReport, report_models.ScanReport)
+        self.assertIs(blindstrike.ScanResult, report_models.ScanResult)
 
         with tempfile.TemporaryDirectory() as td:
             ap = os.path.join(td, "a.jsonl")
@@ -519,6 +531,12 @@ class TestV8CLIIntegration(unittest.TestCase):
             self.assertFalse(any("offsite.example.invalid" in u for u in eps))
             self.assertNotIn("/logout", hit_paths)
             self.assertTrue(any(f"POST {base}/submit" in p for p in res["post_forms"]))
+            self.assertTrue(any(s["action"] == f"{base}/submit" and s["params"] == ["note"] for s in res.get("post_form_specs", [])))
+
+            spa_eps = bsdisc.extract_js_endpoints(f"{base}/", r'const u="\/api\/v1\/orders?id=1"; const r=[{path:"/admin"},{page:"/billing"}];')
+            self.assertIn(f"{base}/api/v1/orders?id=1", spa_eps)
+            self.assertIn(f"{base}/admin", spa_eps)
+            self.assertIn(f"{base}/billing", spa_eps)
 
             with tempfile.TemporaryDirectory() as td:
                 rep_json = os.path.join(td, "crawl.json")
@@ -602,16 +620,27 @@ class TestV8CLIIntegration(unittest.TestCase):
         self.assertTrue(r_spike.vulnerable)
         self.assertFalse(r_spike.confirmed)
 
-        # 6) Time-based genuine delay where paired fresh clean control stays fast -> confirmed=True
+        # 6) Time-based genuine delay across 2 interleaved A/B/A/B rounds -> confirmed=True
         st_seq_real = [
             (6.2, 200, "ok", None),
-            (6.1, 200, "ok", None),
-            (0.12, 200, "ok", None),
+            (6.1, 200, "ok", None), (0.12, 200, "ok", None),
+            (6.0, 200, "ok", None), (0.11, 200, "ok", None),
         ]
         with mock.patch.object(st, "_do_request", side_effect=st_seq_real):
             r_sqli = st.perform_request("http://t/t?id=1", "p", None)
         self.assertTrue(r_sqli.vulnerable)
         self.assertTrue(r_sqli.confirmed)
+
+        # 6b) Round 1 passes, Round 2 fails (control spikes) -> confirmed=False
+        st_seq_r2_spike = [
+            (6.2, 200, "ok", None),
+            (6.1, 200, "ok", None), (0.12, 200, "ok", None),
+            (6.0, 200, "ok", None), (5.8, 200, "ok", None),
+        ]
+        with mock.patch.object(st, "_do_request", side_effect=st_seq_r2_spike):
+            r_r2_spike = st.perform_request("http://t/t?id=1", "p", None)
+        self.assertTrue(r_r2_spike.vulnerable)
+        self.assertFalse(r_r2_spike.confirmed)
 
         # 7) Timeout with empty baseline samples must NOT flag vulnerable
         st_empty = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), threshold=5.0, confirm=False)

@@ -13,6 +13,12 @@ Major modular milestone adding **29 new zero-dependency features** organized in 
 - **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **77 tests** (`tests/test_v8_features.py`).
 - **Governance & docs**: added `assets/blindstrike-banner.svg`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and source-generated `docs/CLI_REFERENCE.md` (`87` CLI flags).
 
+### Added & Hardened (Post-v8.0.0 Architecture & A/B/A/B Timing Precision)
+- **Modular report extraction (`blindstrike_pkg/report_models.py`)**: Extracted `ScanResult`, `ScanReport`, and `_html_escape` (`384` lines) out of `blindstrike.py` (`2,576` → `2,192` LOC) with full backward-compatible re-exports from `blindstrike.py`.
+- **Monotonic timing & 2-round interleaved A/B/A/B confirmation (`blindstrike.py`)**: Switched `_do_request()` timing from wall-clock `time.time()` to monotonic `time.perf_counter()` (immune to WSL2/NTP clock jumps) and upgraded time-based confirmation to `[probe2, ctrl1, probe3, ctrl2]`, requiring both rounds to stay `>= eff_delta` above a fast, non-rate-limited fresh control.
+- **Unified JSON schema (`blindstrike_ext.py`)**: Added top-level `"ok": bool` key alongside `"healthy"` (`--doctor --json`) and `"passed"` (`--self-test --json`).
+- **Enhanced static SPA route mining & structured POST specs (`blindstrike_pkg/discovery.py`)**: Unescapes `\/` JSON slashes, parses router `path`/`route`/`pathname`/`page`/`to`/`href` literals, and emits `post_form_specs`.
+
 ### Removed (Repository Cleanup)
 - Removed `Dockerfile`, `.dockerignore`, and `.github/workflows/publish-package.yml` (GHCR workflow) from the repository and added local Docker/lab ignore rules to `.gitignore` so container/lab files are never uploaded to GitHub.
 
