@@ -154,6 +154,7 @@ def resolve_telegram_credentials(cli_token: Optional[str], cli_chat_id: Optional
 # Terminal colors
 # --------------------------------------------------------------------------- #
 class Color:
+    ENABLED = True
     BLUE = "\033[94m"
     GREEN = "\033[1;92m"
     YELLOW = "\033[93m"
@@ -166,20 +167,63 @@ class Color:
 
     @staticmethod
     def disable():
+        Color.ENABLED = False
         for attr in ("BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "CYAN", "BOLD", "DIM", "RESET"):
             setattr(Color, attr, "")
 
 
-BANNER = r"""
-██████╗ ██╗     ██╗███╗   ██╗██████╗ ███████╗████████╗██████╗ ██╗██╗  ██╗███████╗
-██╔══██╗██║     ██║████╗  ██║██╔══██╗██╔════╝╚══██╔══╝██╔══██╗██║██║ ██╔╝██╔════╝
-██████╔╝██║     ██║██╔██╗ ██║██║  ██║███████╗   ██║   ██████╔╝██║█████╔╝ █████╗
-██╔══██╗██║     ██║██║╚██╗██║██║  ██║╚════██║   ██║   ██╔══██╗██║██╔═██╗ ██╔══╝
-██████╔╝███████╗██║██║ ╚████║██████╔╝███████║   ██║   ██║  ██║██║██║  ██╗███████╗
-╚═════╝ ╚══════╝╚═╝╚═╝  ╚═══╝╚═════╝ ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝╚══════╝
+_ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
-          Time-Based Blind SQL Injection Testing Framework  |  v{version}
-                          By Pratik Khairnar
+
+def _resolve_payloads_dir() -> str:
+    if os.path.isdir("payloads"):
+        return "payloads"
+    bundled = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payloads")
+    return bundled if os.path.isdir(bundled) else "payloads"
+
+
+def _vis_len(text: str) -> int:
+    return len(_ANSI_RE.sub("", text))
+
+
+def _ui_palette() -> Dict[str, str]:
+    if not Color.ENABLED:
+        return {k: "" for k in ("M", "C", "G", "P", "Y", "R", "D", "W", "B", "RST")}
+    return {
+        "M": "\033[38;5;141m",
+        "C": "\033[38;5;81m",
+        "G": "\033[38;5;114m",
+        "P": "\033[38;5;216m",
+        "Y": "\033[38;5;221m",
+        "R": "\033[38;5;203m",
+        "D": "\033[38;5;244m",
+        "W": "\033[38;5;255m",
+        "B": "\033[1m",
+        "RST": "\033[0m",
+    }
+
+
+def _ui_box(title: str, lines: List[str], bcol_key: str = "C") -> None:
+    pal = _ui_palette()
+    bcol, rst = pal[bcol_key], pal["RST"]
+    max_ln = max([_vis_len(ln) for ln in lines] + [_vis_len(title) + 4, 82])
+    wbox = min(104, max(88, max_ln + 6))
+    inner = wbox - 2
+    t_clean = f" {title} " if title else ""
+    pad_top = max(0, inner - _vis_len(t_clean) - 2)
+    print(f"  {bcol}╭──{t_clean}{'─' * pad_top}╮{rst}")
+    for ln in lines:
+        pad = max(0, inner - _vis_len(ln) - 2)
+        print(f"  {bcol}│{rst}  {ln}{' ' * pad}{bcol}│{rst}")
+    print(f"  {bcol}╰{'─' * inner}╯{rst}")
+
+
+BANNER = r"""
+    ____  ___           __   _____ __       _ __
+   / __ )/ (_)___  ____/ /  / ___// /______(_) /_____
+  / __  / / / __ \/ __  /   \__ \/ __/ ___/ / //_/ _ \
+ / /_/ / / / / / / /_/ /   ___/ / /_/ /  / / ,< /  __/
+/_____/_/_/_/ /_/\__,_/   /____/\__/_/  /_/_/|_|\___/
 """
 
 
@@ -1282,7 +1326,41 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def print_banner():
-    print(f"{Color.CYAN}{BANNER.format(version=__version__)}{Color.RESET}")
+    pal = _ui_palette()
+    I, C, G, P, Y, D, W, B, RST = (
+        pal["M"], pal["C"], pal["G"], pal["P"], pal["Y"], pal["D"], pal["W"], pal["B"], pal["RST"]
+    )
+    print(f"""
+{I}{B}    ____  ___           __   {C}_____ __       _ __       {RST}
+{I}{B}   / __ )/ (_)___  ____/ /  {C}/ ___// /______(_) /_____  {RST}
+{I}{B}  / __  / / / __ \\/ __  /   {C}\\__ \\/ __/ ___/ / //_/ _ \\ {RST}
+{C}{B} / /_/ / / / / / / /_/ /   {C}___/ / /_/ /  / / ,< /  __/ {RST}
+{C}{B}/_____/_/_/_/ /_/\\__,_/   {C}/____/\\__/_/  /_/_/|_|\\___/  {RST}
+  {W}{B}{__tool__} v{__version__}{RST}  {D}·{RST}  {G}Time-Based & Boolean Blind SQLi Framework{RST}
+  {D}Author:{RST} {P}@pratikkhairnarsec{RST}  {D}·{RST}  {C}7 Payload Packs{RST}  {D}·{RST}  {W}10 Core Modules · Windows & Kali{RST}
+""")
+    pdir = _resolve_payloads_dir()
+    packs = 0
+    try:
+        packs = len([f for f in os.listdir(pdir) if f.endswith(".txt")])
+    except OSError:
+        pass
+    tg_tok, tg_cid, _ = resolve_telegram_credentials(None, None)
+    tg_ready = bool(tg_tok and tg_cid and _telegram_token_looks_valid(tg_tok))
+    tg_txt = f"{G}● Ready{RST}" if tg_ready else f"{Y}○ Optional{RST}"
+    env_txt = "Windows" if os.name == "nt" else "Kali / Linux"
+    prof_n = len(ext.list_profiles(CONFIG_DIR))
+    pack_txt = f"{G}✓ {packs} Packs Ready{RST}" if packs else f"{Y}○ Custom Path{RST}"
+    _ui_box(
+        f"{I}{B}{__tool__} v{__version__}{RST}",
+        [
+            f"{W}{B}Precision Blind SQL Injection Engine{RST}   {D}·{RST}   {pack_txt}",
+            f"{D}Environment:{RST} {C}{env_txt}{RST}   {D}Telegram:{RST} {tg_txt}   {D}Profiles:{RST} {W}{prof_n}{RST}",
+            f"{D}Quick Tools:{RST} {C}--help{RST} {D}·{RST} {C}--doctor{RST} {D}·{RST} {C}--self-test{RST} {D}·{RST} {C}--dry-run{RST}",
+        ],
+        bcol_key="M",
+    )
+    print()
 
 
 def parse_headers(raw: List[str]) -> Dict[str, str]:
@@ -1340,27 +1418,47 @@ def _ask_choice(prompt: str, options: List[str], default_index: int = 0) -> int:
 
 
 def interactive_prompt() -> argparse.Namespace:
-    """Modern guided wizard - runs whenever blindstrike.py is launched with no
-    arguments. Every question is a short y/n or numbered choice so a full scan can be
-    set up without typing or remembering a single CLI flag; power users can still use
-    every flag documented in --help for scripted/automated runs.
+    """Modern ForensicForge-style guided wizard - runs whenever blindstrike.py is
+    launched with no arguments. Every question is a short y/n or numbered choice so
+    a full scan can be configured without remembering CLI flags.
     """
-    print(f"{Color.CYAN}{Color.BOLD}Guided setup{Color.RESET} {Color.DIM}(run with --help instead for full CLI flags){Color.RESET}\n")
+    pal = _ui_palette()
+    C, M, G, D, W, B, RST = pal["C"], pal["M"], pal["G"], pal["D"], pal["W"], pal["B"], pal["RST"]
 
-    target = _ask_text("Target URL (use FUZZ to mark the exact injection point), or a path to a URL list file")
+    _ui_box(
+        f"{C}{B}STEP 1 :: TARGET URL OR LIST FILE{RST}",
+        [
+            f"{W}Enter a single target URL (mark exact injection spot with {C}{B}FUZZ{RST}{W}){RST}",
+            f"{D}or provide the path to a URL list file (one URL per line, # comments allowed).{RST}",
+        ],
+        bcol_key="C",
+    )
+    print()
+    target = _ask_text("  Target URL (or list path)")
     while not target:
-        print(f"{Color.DIM}A target URL or file is required.{Color.RESET}")
-        target = _ask_text("Target URL, or a path to a URL list file")
+        print(f"  {D}A target URL or file is required.{RST}")
+        target = _ask_text("  Target URL (or list path)")
+    print()
 
+    _ui_box(
+        f"{C}{B}STEP 2 :: DETECTION MODE{RST}",
+        [
+            f"{C}[ 1]{RST} {W}Time-Based{RST}     {D}(default — delay payloads like SLEEP()/WAITFOR){RST}",
+            f"{C}[ 2]{RST} {W}Boolean-Based{RST}  {D}(content-diff — for injections without timing delay){RST}",
+        ],
+        bcol_key="C",
+    )
+    print()
     mode_idx = _ask_choice(
-        "Detection mode:",
+        "  Detection mode:",
         ["Time-based (default - delay payloads like SLEEP()/WAITFOR)",
          "Boolean-based (content-diff, for injections with no timing effect)"],
         default_index=0,
     )
     mode = "boolean" if mode_idx == 1 else "time"
+    print()
 
-    payloads_dir = "payloads"
+    payloads_dir = _resolve_payloads_dir()
     default_payload_file = "boolean_generic.txt" if mode == "boolean" else "mysql.txt"
     available = []
     try:
@@ -1368,22 +1466,39 @@ def interactive_prompt() -> argparse.Namespace:
     except OSError:
         pass
     if available:
+        pack_lines = []
+        for idx, fn in enumerate(available, 1):
+            tag = f" {G}(recommended){RST}" if fn == default_payload_file else ""
+            pack_lines.append(f"{C}[{idx:>2}]{RST} {W}payloads/{fn}{RST}{tag}")
+        _ui_box(f"{C}{B}STEP 3 :: SELECT PAYLOAD PACK{RST}", pack_lines, bcol_key="C")
+        print()
         default_idx = available.index(default_payload_file) if default_payload_file in available else 0
         choice_idx = _ask_choice(
-            "Payload file:", [f"payloads/{f}" for f in available], default_index=default_idx
+            "  Payload file:", [f"payloads/{f}" for f in available], default_index=default_idx
         )
-        payloads = f"{payloads_dir}/{available[choice_idx]}"
+        payloads = os.path.join(payloads_dir, available[choice_idx])
     else:
-        payloads = _ask_text("Path to payload file", default=f"{payloads_dir}/{default_payload_file}")
+        payloads = _ask_text("  Path to payload file", default=os.path.join(payloads_dir, default_payload_file))
+    print()
 
-    threads = _ask_int("Concurrent threads (0 = sequential)", default=0)
+    _ui_box(
+        f"{M}{B}STEP 4 :: SCAN OPTIONS & SAFETY{RST}",
+        [
+            f"{D}Configure concurrency, stop-on-confirm, cookies, reports & Telegram alerts.{RST}",
+            f"{D}Press Enter to accept highlighted defaults.{RST}",
+        ],
+        bcol_key="M",
+    )
+    print()
 
-    stop_on_confirm = _ask_yn("Stop scanning as soon as a CONFIRMED finding is hit?", default=True)
+    threads = _ask_int("  Concurrent threads (0 = sequential)", default=0)
 
-    want_cookie = _ask_yn("Add a cookie for authenticated testing?", default=False)
-    cookie = _ask_text("Cookie value") if want_cookie else None
+    stop_on_confirm = _ask_yn("  Stop scanning as soon as a CONFIRMED finding is hit?", default=True)
 
-    want_reports = _ask_yn("Save JSON + CSV + HTML reports to disk?", default=True)
+    want_cookie = _ask_yn("  Add a cookie for authenticated testing?", default=False)
+    cookie = _ask_text("  Cookie value") if want_cookie else None
+
+    want_reports = _ask_yn("  Save JSON + CSV + HTML reports to disk?", default=True)
     report_path = csv_path = html_path = None
     if want_reports:
         report_path = "blindstrike_report.json"
@@ -1629,10 +1744,10 @@ def print_summary_table(report: ScanReport, mode: str) -> None:
     inner_w = label_w + value_w + 3
 
     print()
-    print(f"{accent}┌─ SCAN COMPLETE {'─' * max(0, inner_w - 14)}┐{Color.RESET}")
+    print(f"  {accent}╭─ SCAN COMPLETE {'─' * max(0, inner_w - 14)}╮{Color.RESET}")
     for label, value in rows:
-        print(f"{accent}│{Color.RESET} {label.ljust(label_w)} : {value.ljust(value_w)} {accent}│{Color.RESET}")
-    print(f"{accent}└{'─' * (inner_w + 2)}┘{Color.RESET}")
+        print(f"  {accent}│{Color.RESET} {label.ljust(label_w)} : {value.ljust(value_w)} {accent}│{Color.RESET}")
+    print(f"  {accent}╰{'─' * (inner_w + 2)}╯{Color.RESET}")
 
 
 def _apply_profile_defaults(parser: argparse.ArgumentParser, args: argparse.Namespace,
@@ -1661,7 +1776,7 @@ def main() -> int:
             config_dir=CONFIG_DIR,
             config_path=CONFIG_PATH,
             token_validator=_telegram_token_looks_valid,
-            payloads_dir="payloads",
+            payloads_dir=_resolve_payloads_dir(),
         )
         if args.json:
             print(json.dumps(doc, indent=2))
@@ -1687,7 +1802,11 @@ def main() -> int:
                 print(f"  [{'PASS' if v else 'FAIL'}] {k}")
         return 0 if res["passed"] else 1
 
+    banner_shown = False
     if not args.url and not args.url_list and not args.payloads and len(sys.argv) == 1:
+        if not args.no_banner:
+            print_banner()
+            banner_shown = True
         args = interactive_prompt()
 
     # Load optional credential-free profile before validation
@@ -1709,7 +1828,7 @@ def main() -> int:
             print(f"{Color.RED}Failed to save profile: {exc}{Color.RESET}", file=sys.stderr)
             return 1
 
-    if not args.no_banner and not (getattr(args, "dry_run", False) and getattr(args, "json", False)):
+    if not banner_shown and not args.no_banner and not (getattr(args, "dry_run", False) and getattr(args, "json", False)):
         print_banner()
 
     logger = build_logger(args.verbose, args.log_file)
