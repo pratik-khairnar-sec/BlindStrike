@@ -48,6 +48,7 @@ from urllib3.util.retry import Retry
 import blindstrike_ext as ext
 from blindstrike_pkg import (
     PluginRegistry,
+    discovery as bsdisc,
     enterprise as bsent,
     importers as bsimp,
     reporters as bsrep,
@@ -312,6 +313,8 @@ class ScanReport:
     confirmed_vulnerabilities: int = 0
     vulnerable_urls: List[str] = field(default_factory=list)
     results: List[ScanResult] = field(default_factory=list)
+    discovered_urls: List[str] = field(default_factory=list)
+    discovered_post_forms: List[str] = field(default_factory=list)
 
     def to_junit(self, out_path: Optional[str] = None) -> str:
         return bsrep.export_junit_xml(self, out_path=out_path)
@@ -349,6 +352,21 @@ class ScanReport:
 
     def to_markdown(self, out_path: Optional[str] = None) -> str:
         return ext.export_markdown(self, out_path=out_path)
+
+    def _render_attack_surface_html(self) -> str:
+        if not self.discovered_urls and not self.discovered_post_forms:
+            return ""
+        parts = ['<div class="section-head"><div class="section-title"><span>🕷️</span> Discovered Attack Surface</div></div>']
+        if self.discovered_urls:
+            items = "".join(
+                f'<li><a href="{ext.html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">{ext.html.escape(u, quote=True)}</a></li>'
+                for u in self.discovered_urls
+            )
+            parts.append(f'<div class="poc-card" style="border-left-color:var(--accent);"><ol style="padding-left:1.3rem;font-family:monospace;font-size:0.83rem;">{items}</ol></div>')
+        if self.discovered_post_forms:
+            pitems = "".join(f'<li><code>{ext.html.escape(p, quote=True)}</code></li>' for p in self.discovered_post_forms)
+            parts.append(f'<div class="poc-card" style="border-left-color:var(--yellow);"><div style="color:var(--yellow);font-weight:700;margin-bottom:0.4rem;">POST Forms Inventory [{len(self.discovered_post_forms)} — manual review only, never auto-submitted]</div><ol style="padding-left:1.3rem;font-family:monospace;font-size:0.83rem;">{pitems}</ol></div>')
+        return "\n".join(parts)
 
     def to_html(self) -> str:
         table_rows = []
@@ -611,6 +629,8 @@ function searchTable(query) {{
   </div>
 
   {bsrep.render_latency_svg(self.results)}
+
+  {self._render_attack_surface_html()}
 
   <div class="section-head">
     <div class="section-title"><span>🎯</span> PROOF OF CONCEPT — CONFIRMED FINDINGS</div>
@@ -1038,25 +1058,36 @@ class BlindSQLi:
         false_sim = max(self._sim_for_mode(false_body, cs[1]) for cs in control_samples)
         len_delta = abs(len(true_body or "") - len(false_body or ""))
 
+        # Guard against WAF/rate-limit challenge pages masquerading as SQL boolean divergence.
+        rate_or_waf_false = false_status in (403, 406, 429, 503) or true_status in (429, 503)
+        pair_gap = true_sim - false_sim
+
         # TRUE must look like the normal/control page (within the page's own noise floor,
         # plus a small tolerance), AND the FALSE condition must diverge meaningfully
-        # beyond that same noise floor. Status-code divergence (e.g. TRUE=200, FALSE=500
-        # or a redirect) is treated as strong corroborating evidence, not required alone.
+        # beyond both the noise floor and the TRUE response (>= 0.12 separation).
         true_looks_normal = true_sim >= max(noise_floor - 0.03, 0.80)
-        false_diverges = false_sim <= max(noise_floor - 0.10, 0.0)
-        status_diverges = (true_status != false_status) and (true_status == baseline_status)
-        vulnerable = true_looks_normal and (false_diverges or status_diverges)
+        false_diverges = (false_sim <= max(noise_floor - 0.10, 0.0)) and (pair_gap >= 0.12)
+        status_diverges = (
+            (true_status != false_status)
+            and (true_status == baseline_status)
+            and (false_status not in (403, 406, 429, 503))
+        )
+        vulnerable = (not rate_or_waf_false) and true_looks_normal and (false_diverges or status_diverges)
 
         confirmed = False
         if vulnerable and self.confirm:
             _, true_status2, true_body2, true_err2 = self._do_request(true_url, cookie, true_data, headers)
             _, false_status2, false_body2, false_err2 = self._do_request(false_url, cookie, false_data, headers)
-            if not true_err2 and not false_err2:
+            if not true_err2 and not false_err2 and false_status2 not in (403, 406, 429, 503) and true_status2 not in (429, 503):
                 true_sim2 = max(self._sim_for_mode(true_body2, cs[1]) for cs in control_samples)
                 false_sim2 = max(self._sim_for_mode(false_body2, cs[1]) for cs in control_samples)
                 true_ok2 = true_sim2 >= max(noise_floor - 0.03, 0.80)
-                false_ok2 = false_sim2 <= max(noise_floor - 0.10, 0.0)
-                status_ok2 = (true_status2 != false_status2) and (true_status2 == baseline_status)
+                false_ok2 = (false_sim2 <= max(noise_floor - 0.10, 0.0)) and ((true_sim2 - false_sim2) >= 0.12)
+                status_ok2 = (
+                    (true_status2 != false_status2)
+                    and (true_status2 == baseline_status)
+                    and (false_status2 not in (403, 406, 429, 503))
+                )
                 confirmed = true_ok2 and (false_ok2 or status_ok2)
 
         return ScanResult(
@@ -1108,25 +1139,40 @@ class BlindSQLi:
                 baseline_stddev=bstats.get("stddev"), effective_threshold=eff_threshold,
             )
 
+        if status in (429, 503):
+            return ScanResult(
+                url=url, payload=payload, tested_url=tested_url, method=self.method,
+                vulnerable=False, confirmed=False, status_code=status,
+                response_time=elapsed, baseline_time=baseline, delta=None,
+                timed_out=False, error=f"HTTP {status} rate-limit/tarpit ignored",
+                baseline_stddev=bstats.get("stddev"), effective_threshold=eff_threshold,
+            )
+
+        raw_base_samples = self._baseline_raw_cache.get(cache_key) or []
         if timed_out:
             delta = None
-            vulnerable = elapsed >= eff_threshold
+            vulnerable = bool(raw_base_samples) and elapsed >= eff_threshold
         else:
             delta = round(elapsed - baseline, 3)
             vulnerable = elapsed >= eff_threshold and delta >= eff_delta
 
-        # "confirmed" means an independent retest reproduced the delay. If --no-confirm
-        # was used, no retest happened, so we must NOT claim confirmed=True - doing so
-        # previously caused every flagged hit to be logged and counted as "CONFIRMED"
-        # with zero verification.
+        # "confirmed" requires BOTH a reproduced delay AND a paired fresh clean control
+        # request staying fast, eliminating Tor/network-jitter spike false positives.
         confirmed = False
         if vulnerable and self.confirm:
             elapsed2, status2, _, err2 = self._do_request(tested_url, cookie, payload_data, headers)
             timed_out2 = err2 == "Request timed out"
-            if timed_out2:
+            active_tmpl = self.data_template if data_override is None else data_override
+            ctrl_data = self._inject_data("", data_override=data_override) if active_tmpl is not None else None
+            ctrl_url = self._inject(url, "") if FUZZ_MARKER in url else url
+            ctrl_elapsed, _, _, ctrl_err = self._do_request(ctrl_url, cookie, ctrl_data, base_headers)
+            ctrl_is_fast = (not ctrl_err) and (ctrl_elapsed < max(eff_threshold * 0.5, baseline + 2.0))
+            if status2 in (429, 503) or not ctrl_is_fast:
+                confirmed = False
+            elif timed_out2:
                 confirmed = True
             elif not err2:
-                delta2 = round(elapsed2 - baseline, 3)
+                delta2 = round(elapsed2 - ctrl_elapsed, 3)
                 confirmed = elapsed2 >= eff_threshold and delta2 >= eff_delta
 
         if self.drift_tracker is not None and not vulnerable and not err and status is not None:
@@ -1480,6 +1526,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--tui", action="store_true", help="Enable live pure-stdlib ANSI dashboard (sparkline + RPS).")
     parser.add_argument("--plugin", action="append", default=[], help="Load custom Python plugin file (repeatable).")
     parser.add_argument("--plugin-out", default="plugin_reports", help="Output dir for registered plugin exporters.")
+    # Unlimited same-origin passive BFS crawler (discovery)
+    parser.add_argument("--crawl", action="store_true", help="Advanced GET-only same-origin BFS crawl (HTML + JS routes + sitemaps + POST inventory) within ScopeGuard.")
+    parser.add_argument("--crawl-depth", type=int, default=-1, help="Max BFS link depth for --crawl (-1 = unlimited, 0 = seed only). Default: -1.")
+    parser.add_argument("--max-pages", type=int, default=0, help="Max HTML pages fetched during --crawl (0 = unlimited). Default: 0.")
+    parser.add_argument("--crawl-threads", type=int, default=4, help="Concurrent HTTP worker threads for --crawl (1..16). Default: 4.")
+    parser.add_argument("--max-discovered", type=int, default=0, help="Cap discovered URLs/scripts per target (0 = unlimited). Default: 0.")
+    parser.add_argument("--no-js-mine", action="store_true", help="Disable mining inline/external JS files for routes during --crawl.")
+    parser.add_argument("--no-meta", action="store_true", help="Disable /robots.txt & /sitemap.xml discovery during --crawl.")
+    parser.add_argument("--crawl-only", action="store_true", help="Run --crawl and report discovered endpoints without SQLi testing.")
+    parser.add_argument("--dedup-params", action="store_true", help="Deduplicate crawled URLs sharing path and sorted query-param shape.")
+    parser.add_argument("--only-params", action="store_true", help="Keep only parameterized endpoints after --crawl (skip bare paths).")
     parser.add_argument("--telegram-token", default=None,
                          help="Telegram bot token. When set with --telegram-chat-id (or via the "
                               "BLINDSTRIKE_TELEGRAM_TOKEN/BLINDSTRIKE_TELEGRAM_CHAT_ID env vars, or a "
@@ -1672,6 +1729,32 @@ def interactive_prompt() -> argparse.Namespace:
 
     threads = _ask_int("  Concurrent threads (0 = sequential)", default=0)
 
+    crawl = _ask_yn("  Crawl full website (same-origin BFS + JS routes + sitemaps)?", default=False)
+    crawl_depth = -1
+    max_pages = 0
+    max_discovered = 0
+    crawl_threads = 4
+    no_js_mine = False
+    no_meta = False
+    dedup_params = False
+    crawl_only = False
+    only_params = False
+    if crawl:
+        cd_raw = _ask_text("  Crawl depth (-1 = unlimited, 0 = seed only)", default="-1")
+        try:
+            crawl_depth = int(cd_raw)
+        except ValueError:
+            crawl_depth = -1
+        max_pages = _ask_int("  Max pages to crawl (0 = unlimited)", default=0)
+        max_discovered = _ask_int("  Max discovered endpoints (0 = unlimited)", default=0)
+        crawl_threads = max(1, min(16, _ask_int("  Crawl worker threads", default=4)))
+        no_meta = not _ask_yn("  Include /robots.txt, /sitemap.xml & sitemap index?", default=True)
+        no_js_mine = not _ask_yn("  Mine inline & external JS files for hidden routes?", default=True)
+        dedup_params = _ask_yn("  Deduplicate duplicate parameter shapes?", default=True)
+        crawl_only = _ask_yn("  Crawl only (list discovered URLs, skip SQLi scan)?", default=False)
+        if not crawl_only:
+            only_params = not _ask_yn("  Include ALL routes (bare pages too, not just ?params)?", default=True)
+
     stop_on_confirm = _ask_yn("  Stop scanning as soon as a CONFIRMED finding is hit?", default=True)
 
     want_cookie = _ask_yn("  Add a cookie for authenticated testing?", default=False)
@@ -1740,6 +1823,16 @@ def interactive_prompt() -> argparse.Namespace:
         verbose=verbose,
         no_banner=False,
         no_color=False,
+        crawl=crawl,
+        crawl_depth=crawl_depth,
+        max_pages=max_pages,
+        crawl_threads=crawl_threads,
+        max_discovered=max_discovered,
+        no_js_mine=no_js_mine,
+        no_meta=no_meta,
+        crawl_only=crawl_only,
+        dedup_params=dedup_params,
+        only_params=only_params,
     )
 
     if os.path.isfile(target):
@@ -2044,13 +2137,14 @@ def main() -> int:
         logger.error(f"{Color.RED}--threads must be between 0 and 20.{Color.RESET}")
         return 1
 
-    if not args.payloads:
-        logger.error(f"{Color.RED}No payload file specified. Use -p/--payloads.{Color.RESET}")
-        return 1
+    if not getattr(args, "crawl_only", False):
+        if not args.payloads:
+            logger.error(f"{Color.RED}No payload file specified. Use -p/--payloads.{Color.RESET}")
+            return 1
 
-    if not os.path.isfile(args.payloads):
-        logger.error(f"{Color.RED}Payload file not found: {args.payloads}{Color.RESET}")
-        return 1
+        if not os.path.isfile(args.payloads):
+            logger.error(f"{Color.RED}Payload file not found: {args.payloads}{Color.RESET}")
+            return 1
 
     if args.timeout <= args.threshold:
         logger.warning(
@@ -2137,6 +2231,107 @@ def main() -> int:
     if not urls:
         logger.error(f"{Color.RED}All targets were excluded by scope rules.{Color.RESET}")
         return 1
+
+    # Unlimited same-origin passive BFS crawl (expands bare seed URLs within ScopeGuard)
+    discovered_urls: List[str] = []
+    discovered_post_forms: List[str] = []
+    if getattr(args, "crawl", False) or getattr(args, "crawl_only", False):
+        max_disc = max(0, int(getattr(args, "max_discovered", 0) or 0))
+        crawl_depth = int(getattr(args, "crawl_depth", -1))
+        max_pages = max(0, int(getattr(args, "max_pages", 0) or 0))
+        crawl_threads = max(1, min(16, int(getattr(args, "crawl_threads", 4) or 4)))
+        mine_js = not bool(getattr(args, "no_js_mine", False))
+        include_meta = not bool(getattr(args, "no_meta", False))
+        d_lbl = "unlimited" if crawl_depth < 0 else str(crawl_depth)
+        p_lbl = "unlimited" if max_pages == 0 else str(max_pages)
+        u_lbl = "unlimited" if max_disc == 0 else str(max_disc)
+        logger.info(
+            f"{Color.CYAN}[crawl] Starting same-origin BFS (depth={d_lbl}, max_pages={p_lbl}, "
+            f"max_urls={u_lbl}, threads={crawl_threads}, js_mine={mine_js}, meta={include_meta}){Color.RESET}"
+        )
+        crawl_rl = ext.RateLimiter(
+            rate_limit=getattr(args, "rate_limit", 0.0),
+            delay=getattr(args, "delay", 0.0),
+            jitter=getattr(args, "jitter", 0.0),
+        )
+        crawl_cb = (
+            bsres.CircuitBreaker(failure_threshold=args.circuit_breaker, cooldown_seconds=getattr(args, "circuit_cooldown", 30.0))
+            if getattr(args, "circuit_breaker", 0) > 0
+            else None
+        )
+        crawl_sb = (
+            bsres.SafetyBudget(
+                max_requests=getattr(args, "max_requests", 0),
+                max_duration=getattr(args, "max_duration", 0.0),
+                max_errors=getattr(args, "max_errors", 0),
+            )
+            if (getattr(args, "max_requests", 0) > 0 or getattr(args, "max_duration", 0.0) > 0 or getattr(args, "max_errors", 0) > 0)
+            else None
+        )
+        crawl_res = bsdisc.crawl_site(
+            urls, scanner.session, scope_guard=guard,
+            max_depth=crawl_depth, max_pages=max_pages, max_urls=max_disc,
+            timeout=min(float(args.timeout or 8.0), 15.0),
+            rate_limiter=crawl_rl, safety_budget=crawl_sb, circuit_breaker=crawl_cb,
+            include_meta=include_meta, mine_js=mine_js, threads=crawl_threads,
+            cookie=args.cookie, headers=parse_headers(args.header), logger=logger,
+        )
+        discovered_post_forms = list(crawl_res.get("post_forms", []))
+        pool_eps = list(crawl_res.get("urls", []))
+        if not getattr(args, "only_params", False):
+            seen_p = set(pool_eps)
+            for rt in crawl_res.get("all_routes", []):
+                if rt not in seen_p:
+                    seen_p.add(rt)
+                    pool_eps.append(rt)
+        if getattr(args, "dedup_params", False) and pool_eps:
+            pool_eps, dropped_c = bsdisc.dedup_endpoints_by_signature(pool_eps)
+            if dropped_c:
+                logger.info(f"{Color.CYAN}[crawl] Collapsed {dropped_c} duplicate parameter-shape URL(s).{Color.RESET}")
+        discovered_urls = pool_eps[:max_disc] if max_disc > 0 else pool_eps
+        logger.info(
+            f"{Color.GREEN}[crawl] Visited {len(crawl_res['pages_visited'])} page(s), "
+            f"found {len(crawl_res['urls'])} param/form endpoint(s), {len(crawl_res.get('all_routes', []))} total route(s), "
+            f"{len(discovered_post_forms)} POST form(s) [inventory only], {len(crawl_res.get('scripts', []))} JS file(s).{Color.RESET}"
+        )
+        for du in discovered_urls[:30]:
+            logger.info(f"  [CRAWLED] {du}")
+        if len(discovered_urls) > 30:
+            logger.info(f"  ... (+{len(discovered_urls) - 30} more saved in report 'discovered_urls')")
+        for pf in discovered_post_forms[:15]:
+            logger.info(f"  [POST-FORM] {pf} (not auto-submitted)")
+
+        if getattr(args, "crawl_only", False):
+            now_iso = datetime.now().isoformat(timespec="seconds")
+            crawl_report = ScanReport(
+                started_at=now_iso, finished_at=now_iso, threshold_seconds=args.threshold,
+                discovered_urls=discovered_urls, discovered_post_forms=discovered_post_forms,
+            )
+            if args.report:
+                with open(args.report, "w", encoding="utf-8") as fh:
+                    fh.write(crawl_report.to_json())
+                logger.info(f"{Color.GREEN}Crawl JSON report saved to {args.report}{Color.RESET}")
+            if args.html_report:
+                with open(args.html_report, "w", encoding="utf-8") as fh:
+                    fh.write(crawl_report.to_html())
+                logger.info(f"{Color.GREEN}Crawl HTML report saved to {args.html_report}{Color.RESET}")
+            if getattr(args, "json", False) and not args.report:
+                print(crawl_report.to_json())
+            return 0
+
+        if discovered_urls:
+            merged = list(urls)
+            seen_u = set(merged)
+            for du in discovered_urls:
+                if du not in seen_u:
+                    seen_u.add(du)
+                    merged.append(du)
+            if getattr(args, "only_params", False):
+                merged = [u for u in merged if "?" in u or "=" in u.split("#", 1)[-1]]
+            if getattr(args, "dedup_params", False):
+                merged, _ = bsdisc.dedup_endpoints_by_signature(merged)
+            urls = (merged[: max_disc + len(urls)] if max_disc > 0 else merged) or urls
+            logger.info(f"{Color.CYAN}[crawl] Target queue expanded to {len(urls)} endpoint(s).{Color.RESET}")
 
     # Feature 5: Optional multi-parameter FUZZ expansion
     tasks = None
@@ -2279,6 +2474,8 @@ def main() -> int:
     )
 
     report = scanner.run(urls=urls, payloads=payloads, cookie=args.cookie, threads=args.threads, tasks=tasks)
+    report.discovered_urls = discovered_urls
+    report.discovered_post_forms = discovered_post_forms
 
     print_summary_table(report, args.mode)
 

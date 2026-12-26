@@ -1,6 +1,6 @@
 # BlindStrike v8.0.0 — Complete CLI Reference
 
-> Auto-generated directly from `blindstrike.build_arg_parser()` (`87` flags total) — zero manual drift.
+> Auto-generated directly from `blindstrike.build_arg_parser()` (`97` flags total) — zero manual drift.
 
 | Flag(s) | Default | Choices | Description |
 | :--- | :--- | :--- | :--- |
@@ -83,6 +83,16 @@
 | `--tui` | `False` | — | Enable live pure-stdlib ANSI dashboard (sparkline + RPS). |
 | `--plugin` | `[]` | — | Load custom Python plugin file (repeatable). |
 | `--plugin-out` | `'plugin_reports'` | — | Output dir for registered plugin exporters. |
+| `--crawl` | `False` | — | Advanced GET-only same-origin BFS crawl (HTML + JS routes + sitemaps + POST inventory) within ScopeGuard. |
+| `--crawl-depth` | `-1` | — | Max BFS link depth for --crawl (-1 = unlimited, 0 = seed only). Default: -1. |
+| `--max-pages` | `0` | — | Max HTML pages fetched during --crawl (0 = unlimited). Default: 0. |
+| `--crawl-threads` | `4` | — | Concurrent HTTP worker threads for --crawl (1..16). Default: 4. |
+| `--max-discovered` | `0` | — | Cap discovered URLs/scripts per target (0 = unlimited). Default: 0. |
+| `--no-js-mine` | `False` | — | Disable mining inline/external JS files for routes during --crawl. |
+| `--no-meta` | `False` | — | Disable /robots.txt & /sitemap.xml discovery during --crawl. |
+| `--crawl-only` | `False` | — | Run --crawl and report discovered endpoints without SQLi testing. |
+| `--dedup-params` | `False` | — | Deduplicate crawled URLs sharing path and sorted query-param shape. |
+| `--only-params` | `False` | — | Keep only parameterized endpoints after --crawl (skip bare paths). |
 | `--telegram-token` | `None` | — | Telegram bot token. When set with --telegram-chat-id (or via the BLINDSTRIKE_TELEGRAM_TOKEN/BLINDSTRIKE_TELEGRAM_CHAT_ID env vars, or a previously saved wizard config at ~/.blindstrike/config.json), an immediate alert is sent for every CONFIRMED finding, plus a summary with the report file(s) attached when the scan finishes. |
 | `--telegram-chat-id` | `None` | — | Telegram chat ID to notify. Requires --telegram-token (or the equivalent env var / saved config). |
 | `--no-save-telegram` | `False` | — | Don't persist Telegram credentials entered interactively to ~/.blindstrike/config.json for future runs. |
@@ -90,6 +100,4 @@
 | `-v`, `--verbose` | `False` | — | Enable verbose output (show non-vulnerable results too). |
 | `--no-banner` | `False` | — | Suppress the startup banner. |
 | `--no-color` | `False` | — | Disable colored terminal output. |
-| `--version` | — | — | show program's version number and exit |
-
-**Total CLI flags verified:** `87`
+| `--version` | `'==SUPPRESS=='` | — | show program's version number and exit |

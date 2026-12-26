@@ -13,6 +13,14 @@ Major modular milestone adding **29 new zero-dependency features** organized in 
 - **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **77 tests** (`tests/test_v8_features.py`).
 - **Governance & docs**: added `assets/blindstrike-banner.svg`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and source-generated `docs/CLI_REFERENCE.md` (`87` CLI flags).
 
+### Added (Post-v8.0.0 Unlimited Crawler & False-Positive Hardening)
+- **Unlimited same-origin BFS crawler (`blindstrike_pkg/discovery.py`)**: Added `--crawl`, `--crawl-only`, `--crawl-depth` (`-1` = unlimited), `--max-pages` (`0` = unlimited), `--crawl-threads` (`4`), `--max-discovered` (`0` = unlimited), `--no-js-mine`, `--no-meta`, `--dedup-params`, and `--only-params`, plus interactive crawl prompts in `STEP 4` of the wizard and Discovered Attack Surface / POST Forms Inventory rendering in HTML reports.
+- **False-positive guards (`blindstrike.py`)**:
+  - Boolean mode ignores WAF/rate-limit challenge statuses (`403`/`406`/`429`/`503`) and requires `true_sim - false_sim >= 0.12` on both initial probe and confirmation retest.
+  - Time-based mode ignores `429`/`503` tarpit delays, requires non-empty baseline samples before counting timeouts as vulnerable, and runs a paired fresh clean control request during confirmation retests (`elapsed2 - ctrl_elapsed >= eff_delta`) to suppress Tor/network-jitter spikes.
+- **JS comment stripping (`blindstrike_pkg/discovery.py`)**: Strips JS `//` and `/* ... */` comments before route mining.
+- **Tests (`tests/test_v8_features.py`)**: Added `test_30_unlimited_bfs_crawler_and_cli_crawl_only` and `test_31_false_positive_guards_waf_and_paired_control`, plus updated `test_interactive_wizard_completes_without_nameerror` (**`79/79` passing** on WSL2 Kali).
+
 ### Fixed (v8.0.0 Post-Audit Hardening)
 - **`interactive_prompt()` `NameError` (`50f8a00`)**: removed misplaced report-block lines accidentally duplicated inside the wizard during v8 wiring; added permanent `test_interactive_wizard_completes_without_nameerror` regression test.
 - **`--adaptive-baseline` minimum spread floor (`50f8a00`)**: lowered minimum floor from `0.25s` to `0.05s` so fast local/LAN targets detect short verification delays while jittery targets remain protected by `median + 3 × spread`.

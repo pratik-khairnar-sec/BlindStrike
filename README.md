@@ -7,7 +7,7 @@
   <a href="https://github.com/pratik-khairnar-sec/BlindStrike/releases/tag/v8.0.0"><img src="https://img.shields.io/badge/Release-v8.0.0--Stable-00E5C3?style=flat-square&logo=github" alt="Release v8.0.0"></a>
   <img src="https://img.shields.io/badge/Python-3.8%E2%80%933.14-38BDF8?style=flat-square&logo=python&logoColor=white" alt="Python 3.8-3.14">
   <img src="https://img.shields.io/badge/Features-39_Modular-A78BFA?style=flat-square" alt="39 Modular Features">
-  <img src="https://img.shields.io/badge/CLI_Flags-87-38BDF8?style=flat-square" alt="87 CLI Flags">
+  <img src="https://img.shields.io/badge/CLI_Flags-97-38BDF8?style=flat-square" alt="97 CLI Flags">
   <img src="https://img.shields.io/badge/Deps-requests_%26_urllib3-10B981?style=flat-square" alt="Lightweight Dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="MIT License"></a>
 </p>
@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://pratik-khairnar-sec.github.io/BlindStrike/"><img src="https://img.shields.io/badge/Live_Docs_%26_Demo-GitHub_Pages-00E5C3?style=for-the-badge&logo=googlechrome&logoColor=06090F" alt="Live Demo"></a>
   <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/Architecture-Pipeline_Guide-8B5CF6?style=for-the-badge" alt="Architecture"></a>
-  <a href="docs/CLI_REFERENCE.md"><img src="https://img.shields.io/badge/CLI_Reference-87_Flags-38BDF8?style=for-the-badge" alt="CLI Reference"></a>
+  <a href="docs/CLI_REFERENCE.md"><img src="https://img.shields.io/badge/CLI_Reference-97_Flags-38BDF8?style=for-the-badge" alt="CLI Reference"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Security-Policy-10B981?style=for-the-badge" alt="Security Policy"></a>
 </p>
 
@@ -42,7 +42,8 @@
 ## Highlights (v8.0.0)
 
 - **39 modular features, zero bloat:** `10` core operational modules in [`blindstrike_ext.py`](blindstrike_ext.py) + `29` modular v8 engines in [`blindstrike_pkg/`](blindstrike_pkg/) — all pure Python 3.8+ stdlib alongside `requests`/`urllib3`.
-- **False-positive resistant detection:** Multi-sample control baseline (median + optional stddev/MAD `--adaptive-baseline`), Mann-Whitney U `p-value`, DNS/TCP/TLS timing phase breakdown, MIME-aware JSON/XML/HTML normalization, fast O(n) SimHash/Jaccard (`>50 KB`), and independent confirmation retests.
+- **False-positive resistant detection:** Multi-sample control baseline (median + optional stddev/MAD `--adaptive-baseline`), Mann-Whitney U `p-value`, DNS/TCP/TLS timing phase breakdown, MIME-aware JSON/XML/HTML normalization, fast O(n) SimHash/Jaccard (`>50 KB`), WAF/rate-limit (`403`/`406`/`429`/`503`) boolean/tarpit guards, minimum `0.12` true/false similarity gap, paired fresh clean-control retests on time-based hits, and independent confirmation retests.
+- **Unlimited same-origin passive BFS crawler:** `--crawl` / `--crawl-only` (`--crawl-depth -1`, `--max-pages 0`, `--max-discovered 0`, `--crawl-threads 4`) extracts HTML links, `<iframe>`/`<frame>`, `<meta refresh>`, `button[formaction]`, `data-*` route attrs, hash SPA routes, GET `<form>`, comment-stripped inline/external JS routes, `/robots.txt` & recursive `<sitemapindex>`, and passively inventories `POST` forms without submitting them.
 - **Enterprise safety & governance:** `ScopeGuard` (exact / `*.wildcard` / IPv4 & IPv6 CIDR, deny-wins), `--dry-run --json` planner, thread-safe `--rate-limit` / `--delay` / `--jitter`, `--max-requests` / `--max-duration` / `--max-errors` hard caps, per-host `--circuit-breaker`, `--retry-after`, and SHA-256 hash-chained `--audit-log` (`--verify-audit`).
 - **Interoperability:** Raw HTTP requests (`-r`), `.har` captures (`--from-har`), OpenAPI/Swagger JSON (`--from-openapi`), nested JSON/XML/cookie expansion, stdin piping (`-l -`), and dynamic Python plugins (`--plugin`).
 - **Privacy by construction:** Telegram and Slack/Discord/Teams webhook helpers structurally exclude cookies and headers; saved profiles exclude secrets; `SARIF`, Markdown, JUnit, JSONL, and audit logs redact tokens deterministically.
@@ -87,6 +88,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full Mermaid executio
 | **Resilience (7)** | [`blindstrike_pkg/resilience.py`](blindstrike_pkg/resilience.py) | `#13` Per-host circuit breaker · `#14` `Retry-After` parser · `#15` Dynamic baseline drift re-calibration · `#16` CSRF token auto-refresher · `#17` Redirect hop/loop tracer · `#18` Connection pool tuning & optional `httpx` HTTP/2 probe · `#25` Global safety budgets |
 | **Reporters (6)** | [`blindstrike_pkg/reporters.py`](blindstrike_pkg/reporters.py) | `#19` JUnit XML · `#20` Streaming JSONL · `#21` Zero-CDN inline SVG latency & boolean charts · `#22` Collapsible HTML normalized diff viewer · `#23` Slack/Discord/Teams webhooks · `#24` Regression diff (`NEW`/`FIXED`/`PERSISTENT`) |
 | **Enterprise (4)** | [`blindstrike_pkg/enterprise.py`](blindstrike_pkg/enterprise.py) & [`__init__.py`](blindstrike_pkg/__init__.py) | `#26` Tamper-evident SHA-256 audit log (`--verify-audit`) · `#27` Saved finding replay verifier (`--verify-report`) · `#28` Pure-stdlib ANSI Live TUI (`--tui`) · `#29` Dynamic `PluginRegistry` (`--plugin`) |
+| **Discovery** | [`blindstrike_pkg/discovery.py`](blindstrike_pkg/discovery.py) | Unlimited GET-only same-origin BFS crawler (`--crawl`, `--crawl-only`, `--crawl-depth`, `--max-pages`, `--crawl-threads`, `--max-discovered`, `--dedup-params`, `--only-params`), JS route mining (comment-stripped), recursive sitemaps & passive `POST` form inventory |
 
 ---
 
@@ -121,7 +123,7 @@ blindstrike --verify-report previous.json -p payloads/generic.txt
 blindstrike -u "https://target.example/item?id=1" -p payloads/generic.txt --compare previous.json
 ```
 
-> Defaults in source: `--threshold 10.0`, `--timeout 20.0`, `--baseline-samples 2`, `--threads 0` (sequential, max `20`), `--retries 1`. All **`87` exact flags** are documented in [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md).
+> Defaults in source: `--threshold 10.0`, `--timeout 20.0`, `--baseline-samples 2`, `--threads 0` (sequential, max `20`), `--retries 1`. All **`97` exact flags** are documented in [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md).
 
 ---
 
@@ -165,7 +167,7 @@ blindstrike -u "https://target.example/item?id=1" -p payloads/generic.txt --comp
 
 | Verification Layer | Environment | Measured Result |
 | :--- | :--- | :--- |
-| **Unit & Regression Suite** | WSL2 Kali (Python `3.14.11`) | **`77/77 PASS`** (`0` skipped, `0` failed) |
+| **Unit & Regression Suite** | WSL2 Kali (Python `3.14.11`) | **`79/79 PASS`** (`0` skipped, `0` failed) |
 | **Unit & Regression Suite** | Windows (default & `cp1252`, Python `3.14.7`) | **`76 PASS, 1 POSIX-only skip`** (`0` failed) |
 | **Local SQLite Vulnerable Web Lab E2E** | WSL2 Kali (`127.0.0.1:0`, isolated `HOME`) | **`20/20 PASS`** (wizard, all 7 reports, real SQLite boolean SQLi w/ CSRF & comments, webhook, plugin, audit chain, replay, compare, resume, `-r`, `-l -`, `--auto-params`, circuit breaker, redirects, JSON/XML/cookie expansion) |
 | **GitHub Actions CI (`8` Jobs)** | `ubuntu-latest` (`3.10–3.12`) + `windows-latest` (`3.8–3.12`) | **All `8/8` passing** (`pip install .`, `--version`, `--doctor --json`, `--self-test --json`, `unittest discover`) |
@@ -203,7 +205,7 @@ blindstrike -u "https://target.example/item?id=1" -p payloads/generic.txt --comp
 ## Documentation & Governance
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Mermaid execution pipeline, package layout, thread-safety & privacy boundaries
-- [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md) — Source-generated reference of all `87` CLI flags
+- [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md) — Source-generated reference of all `97` CLI flags
 - [`CHANGELOG.md`](CHANGELOG.md) — Complete release history (`v1.0.0` → `v8.0.0`)
 - [`SECURITY.md`](SECURITY.md) — Authorized-use policy, redaction guarantees & vulnerability disclosure
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — Compatibility guidelines, PR checklist & test commands

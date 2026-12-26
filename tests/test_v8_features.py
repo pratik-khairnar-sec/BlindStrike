@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import blindstrike  # noqa: E402
 from blindstrike_pkg import (  # noqa: E402
     PluginRegistry,
+    discovery as bsdisc,
     enterprise as bsent,
     importers as bsimp,
     reporters as bsrep,
@@ -398,14 +399,228 @@ class TestV8CLIIntegration(unittest.TestCase):
             blindstrike.CONFIG_DIR = td
             blindstrike.CONFIG_PATH = os.path.join(td, "config.json")
             try:
-                answers = iter(["http://127.0.0.1:9/?id=1", "1", "2", "0", "y", "n", "n", "n", "n"])
+                answers = iter(["http://127.0.0.1:9/?id=1", "1", "2", "0", "n", "y", "n", "n", "n", "n"])
                 with mock.patch("builtins.input", side_effect=lambda *a, **k: next(answers)):
                     ns = blindstrike.interactive_prompt()
                 self.assertEqual(ns.url, "http://127.0.0.1:9/?id=1")
                 self.assertEqual(ns.mode, "time")
                 self.assertTrue(ns.stop_on_confirm)
+                self.assertFalse(ns.crawl)
+
+                crawl_answers = iter([
+                    "http://127.0.0.1:9/", "1", "2", "0",
+                    "y", "-1", "0", "0", "6", "y", "y", "y", "n", "y",
+                    "y", "n", "n", "n", "n",
+                ])
+                with mock.patch("builtins.input", side_effect=lambda *a, **k: next(crawl_answers)):
+                    cns = blindstrike.interactive_prompt()
+                self.assertTrue(cns.crawl)
+                self.assertEqual(cns.crawl_depth, -1)
+                self.assertEqual(cns.max_pages, 0)
+                self.assertEqual(cns.max_discovered, 0)
+                self.assertEqual(cns.crawl_threads, 6)
+                self.assertFalse(cns.no_meta)
+                self.assertFalse(cns.no_js_mine)
+                self.assertTrue(cns.dedup_params)
+                self.assertFalse(cns.crawl_only)
+                self.assertFalse(cns.only_params)
             finally:
                 blindstrike.CONFIG_DIR, blindstrike.CONFIG_PATH = orig_dir, orig_path
+
+    def test_30_unlimited_bfs_crawler_and_cli_crawl_only(self):
+        pages = {
+            "/": (
+                "text/html",
+                '<a href="/d1">d1</a>'
+                '<a href="/logout">logout</a>'
+                '<a href="https://offsite.example.invalid/?id=1">ext</a>'
+                '<iframe src="/frame?f=1"></iframe>'
+                '<div data-href="/data-route?x=1"></div>'
+                '<meta http-equiv="refresh" content="0;url=/meta-redir?r=1">'
+                '<form method="POST" action="/submit"><input name="note"></form>'
+                '<script>fetch("/api/inline?k=1"); // fetch("/api/commented?c=1");</script>'
+                '<script src="/bundle.js"></script>',
+            ),
+            "/bundle.js": (
+                "application/javascript",
+                'axios.get("/api/hidden?id=2"); /* "/api/block-comment?b=1" */ window.location="/from-js";',
+            ),
+            "/d1": ("text/html", '<a href="/d2">d2</a>'),
+            "/d2": ("text/html", '<a href="/d3">d3</a>'),
+            "/d3": ("text/html", '<a href="/d4">d4</a>'),
+            "/d4": ("text/html", '<a href="/d5">d5</a>'),
+            "/d5": ("text/html", '<a href="/d6">d6</a>'),
+            "/d6": ("text/html", '<a href="/d7?deep=yes">deep</a>'),
+            "/d7": ("text/html", "<p>reached depth 7</p>"),
+            "/frame": ("text/html", "<p>frame</p>"),
+            "/data-route": ("text/html", "<p>data</p>"),
+            "/meta-redir": ("text/html", "<p>meta</p>"),
+            "/api/inline": ("application/json", "{}"),
+            "/api/hidden": ("application/json", "{}"),
+            "/from-js": ("text/html", "<p>js</p>"),
+            "/sm-leaf": ("text/html", "<p>leaf</p>"),
+        }
+        hit_paths = []
+
+        class _CrawlHandler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                return
+
+            def do_GET(self):
+                from urllib.parse import urlsplit
+                sp = urlsplit(self.path)
+                hit_paths.append(sp.path)
+                port = self.server.server_address[1]
+                base = f"http://127.0.0.1:{port}"
+                if sp.path == "/robots.txt":
+                    body = f"Sitemap: {base}/sitemap_index.xml\n".encode("utf-8")
+                    ct = "text/plain"
+                elif sp.path == "/sitemap_index.xml":
+                    body = f"<sitemapindex><sitemap><loc>{base}/sm_child.xml</loc></sitemap></sitemapindex>".encode("utf-8")
+                    ct = "application/xml"
+                elif sp.path == "/sm_child.xml":
+                    body = f"<urlset><url><loc>{base}/sm-leaf?s=9</loc></url></urlset>".encode("utf-8")
+                    ct = "application/xml"
+                else:
+                    ct, s = pages.get(sp.path, ("text/html", "not found"))
+                    body = s.encode("utf-8")
+                code = 200 if sp.path in pages or sp.path in ("/robots.txt", "/sitemap_index.xml", "/sm_child.xml") else 404
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.assertTrue(bsdisc._is_loop_path("http://127.0.0.1/a/b/a/b/a/b/a/b/end"))
+        self.assertFalse(bsdisc._is_loop_path("http://127.0.0.1/v1/org/team/project/item/123"))
+
+        import requests
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _CrawlHandler)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            sg = blindstrike.ext.ScopeGuard(allow=["127.0.0.1"])
+            res = bsdisc.crawl_site(
+                [f"{base}/"], requests.Session(), scope_guard=sg,
+                max_depth=-1, max_pages=0, max_urls=0,
+                include_meta=True, mine_js=True, threads=4,
+            )
+            eps = set(res["urls"])
+            self.assertIn(f"{base}/d7?deep=yes", eps)
+            self.assertIn(f"{base}/frame?f=1", eps)
+            self.assertIn(f"{base}/data-route?x=1", eps)
+            self.assertIn(f"{base}/meta-redir?r=1", eps)
+            self.assertIn(f"{base}/api/inline?k=1", eps)
+            self.assertIn(f"{base}/api/hidden?id=2", eps)
+            self.assertIn(f"{base}/sm-leaf?s=9", eps)
+            self.assertIn(f"{base}/from-js", set(res["all_routes"]))
+            self.assertFalse(any("commented" in u or "block-comment" in u for u in eps))
+            self.assertFalse(any("offsite.example.invalid" in u for u in eps))
+            self.assertNotIn("/logout", hit_paths)
+            self.assertTrue(any(f"POST {base}/submit" in p for p in res["post_forms"]))
+
+            with tempfile.TemporaryDirectory() as td:
+                rep_json = os.path.join(td, "crawl.json")
+                rep_html = os.path.join(td, "crawl.html")
+                root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                script = os.path.join(root, "blindstrike.py")
+                proc = subprocess.run(
+                    [
+                        sys.executable, script,
+                        "-u", f"{base}/",
+                        "--crawl-only", "--allow-scope", "127.0.0.1",
+                        "--dedup-params", "--report", rep_json, "--html-report", rep_html,
+                        "--no-banner", "--no-color",
+                    ],
+                    cwd=root, capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+                with open(rep_json, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                self.assertIn(f"{base}/d7?deep=yes", data.get("discovered_urls", []))
+                self.assertTrue(any("/submit" in p for p in data.get("discovered_post_forms", [])))
+                with open(rep_html, "r", encoding="utf-8") as fh:
+                    html_txt = fh.read()
+                self.assertIn("Discovered Attack Surface", html_txt)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_31_false_positive_guards_waf_and_paired_control(self):
+        normal_page = "<html><body><h1>Item Details</h1><p>" + ("content block " * 30) + "</p></body></html>"
+        empty_page = "<html><body><h1>No Item</h1><p>Empty result set.</p></body></html>"
+        waf_page = "<html><body><h1>Forbidden</h1><p>Blocked by WAF rule 942100.</p></body></html>"
+        near_page = "<html><body><h1>Item Details</h1><p>" + ("content block " * 28) + "diff</p></body></html>"
+
+        # 1) Boolean WAF 403 challenge must NEVER trigger vulnerable or confirmed
+        sc = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), confirm=True)
+        sc._content_baseline_cache["http://t/a?id=1"] = [(200, normal_page), (200, normal_page)]
+        seq = [(0.05, 200, normal_page, None), (0.05, 403, waf_page, None)]
+        with mock.patch.object(sc, "_do_request", side_effect=seq):
+            r_waf = sc.perform_boolean_request("http://t/a?id=1", "1", "2", None)
+        self.assertFalse(r_waf.vulnerable)
+        self.assertFalse(r_waf.confirmed)
+
+        # 2) Small pair gap (< 0.12) must NEVER trigger boolean FP
+        sc2 = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), confirm=True)
+        sc2._content_baseline_cache["http://t/b?id=1"] = [(200, normal_page), (200, normal_page)]
+        seq2 = [(0.05, 200, normal_page, None), (0.05, 200, near_page, None)]
+        with mock.patch.object(sc2, "_do_request", side_effect=seq2):
+            r_small = sc2.perform_boolean_request("http://t/b?id=1", "1", "2", None)
+        self.assertFalse(r_small.vulnerable)
+
+        # 3) Real boolean divergence still confirms cleanly
+        sc3 = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), confirm=True)
+        sc3._content_baseline_cache["http://t/c?id=1"] = [(200, normal_page), (200, normal_page)]
+        seq3 = [
+            (0.05, 200, normal_page, None), (0.05, 200, empty_page, None),
+            (0.05, 200, normal_page, None), (0.05, 200, empty_page, None),
+        ]
+        with mock.patch.object(sc3, "_do_request", side_effect=seq3):
+            r_real = sc3.perform_boolean_request("http://t/c?id=1", "1", "2", None)
+        self.assertTrue(r_real.vulnerable)
+        self.assertTrue(r_real.confirmed)
+
+        # 4) Time-based HTTP 429/503 tarpit delay must be ignored
+        st = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), threshold=5.0, confirm=True)
+        st._baseline_cache["http://t/t?id=1"] = 0.1
+        st._baseline_stats_cache["http://t/t?id=1"] = {"median": 0.1, "stddev": 0.0, "mad": 0.0}
+        st._baseline_raw_cache["http://t/t?id=1"] = [0.1, 0.1]
+        with mock.patch.object(st, "_do_request", return_value=(6.5, 429, "slow", None)):
+            r_tarpit = st.perform_request("http://t/t?id=1", "p", None)
+        self.assertFalse(r_tarpit.vulnerable)
+
+        # 5) Time-based transient spike where paired fresh clean control is ALSO slow -> confirmed=False
+        st_seq_spike = [
+            (6.2, 200, "ok", None),  # probe 1 slow
+            (6.1, 200, "ok", None),  # retest slow (e.g. Tor circuit jitter)
+            (5.9, 200, "ok", None),  # paired fresh control ALSO slow!
+        ]
+        with mock.patch.object(st, "_do_request", side_effect=st_seq_spike):
+            r_spike = st.perform_request("http://t/t?id=1", "p", None)
+        self.assertTrue(r_spike.vulnerable)
+        self.assertFalse(r_spike.confirmed)
+
+        # 6) Time-based genuine delay where paired fresh clean control stays fast -> confirmed=True
+        st_seq_real = [
+            (6.2, 200, "ok", None),
+            (6.1, 200, "ok", None),
+            (0.12, 200, "ok", None),
+        ]
+        with mock.patch.object(st, "_do_request", side_effect=st_seq_real):
+            r_sqli = st.perform_request("http://t/t?id=1", "p", None)
+        self.assertTrue(r_sqli.vulnerable)
+        self.assertTrue(r_sqli.confirmed)
+
+        # 7) Timeout with empty baseline samples must NOT flag vulnerable
+        st_empty = blindstrike.BlindSQLi(logger=blindstrike.build_logger(False, None), threshold=5.0, confirm=False)
+        st_empty._baseline_cache["http://t/e?id=1"] = 0.0
+        st_empty._baseline_stats_cache["http://t/e?id=1"] = {"median": 0.0, "stddev": 0.0, "mad": 0.0}
+        st_empty._baseline_raw_cache["http://t/e?id=1"] = []
+        with mock.patch.object(st_empty, "_do_request", return_value=(10.0, None, None, "Request timed out")):
+            r_empty = st_empty.perform_request("http://t/e?id=1", "p", None)
+        self.assertFalse(r_empty.vulnerable)
 
 
 if __name__ == "__main__":
