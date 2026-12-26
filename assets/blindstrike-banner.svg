@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="BlindStrike v8.0.0 Banner">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#06090F"/>
+      <stop offset="55%" stop-color="#0D121D"/>
+      <stop offset="100%" stop-color="#09131F"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A78BFA"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#00E5C3"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="84%" cy="18%" r="42%">
+      <stop offset="0%" stop-color="#00E5C3" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#00E5C3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="14%" cy="85%" r="40%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#glow2)"/>
+  <rect x="1.5" y="1.5" width="1197" height="317" rx="17" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="1.5"/>
+
+  <!-- Subtle tactical grid -->
+  <g stroke="rgba(148,163,184,0.06)" stroke-width="1">
+    <line x1="0" y1="64" x2="1200" y2="64"/>
+    <line x1="0" y1="128" x2="1200" y2="128"/>
+    <line x1="0" y1="192" x2="1200" y2="192"/>
+    <line x1="0" y1="256" x2="1200" y2="256"/>
+    <line x1="200" y1="0" x2="200" y2="320"/>
+    <line x1="400" y1="0" x2="400" y2="320"/>
+    <line x1="600" y1="0" x2="600" y2="320"/>
+    <line x1="800" y1="0" x2="800" y2="320"/>
+    <line x1="1000" y1="0" x2="1000" y2="320"/>
+  </g>
+
+  <!-- Version & Author pills -->
+  <rect x="64" y="54" width="126" height="28" rx="14" fill="rgba(0,229,195,0.12)" stroke="rgba(0,229,195,0.45)"/>
+  <text x="127" y="72" text-anchor="middle" fill="#00E5C3" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="13" font-weight="700">v8.0.0 STABLE</text>
+
+  <rect x="204" y="54" width="184" height="28" rx="14" fill="rgba(139,92,246,0.14)" stroke="rgba(167,139,250,0.45)"/>
+  <text x="296" y="72" text-anchor="middle" fill="#C4B5FD" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" font-weight="700">@pratikkhairnarsec</text>
+
+  <rect x="402" y="54" width="128" height="28" rx="14" fill="rgba(16,185,129,0.12)" stroke="rgba(16,185,129,0.45)"/>
+  <text x="466" y="72" text-anchor="middle" fill="#6EE7B7" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" font-weight="700">8/8 CI GREEN</text>
+
+  <!-- Main Title -->
+  <text x="64" y="160" fill="url(#brand)" font-family="Inter,Segoe UI,system-ui,-apple-system,sans-serif" font-size="76" font-weight="900" letter-spacing="-2">BlindStrike</text>
+  <text x="66" y="198" fill="#CBD5E1" font-family="Inter,Segoe UI,system-ui,-apple-system,sans-serif" font-size="22" font-weight="500">Time-Based &amp; Boolean Blind SQL Injection Assessment Framework</text>
+
+  <!-- Accent Latency Signal Graphic (Right side) -->
+  <g transform="translate(835,88)">
+    <rect width="300" height="118" rx="12" fill="rgba(6,9,15,0.72)" stroke="rgba(56,189,248,0.28)"/>
+    <text x="16" y="24" fill="#94A3B8" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="11">BASELINE vs PROBE DELTA</text>
+    <rect x="20" y="78" width="22" height="22" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <rect x="52" y="74" width="22" height="26" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <rect x="84" y="76" width="22" height="24" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <rect x="116" y="34" width="22" height="66" rx="3" fill="#F43F5E"/>
+    <rect x="148" y="75" width="22" height="25" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <rect x="180" y="32" width="22" height="68" rx="3" fill="#00E5C3"/>
+    <rect x="212" y="77" width="22" height="23" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <rect x="244" y="74" width="22" height="26" rx="3" fill="#38BDF8" opacity="0.8"/>
+    <line x1="16" y1="78" x2="282" y2="78" stroke="#10B981" stroke-width="1.5" stroke-dasharray="4 3"/>
+  </g>
+
+  <!-- Bottom Verified KPI Strip -->
+  <g transform="translate(64,232)">
+    <rect width="196" height="50" rx="10" fill="#0F172A" stroke="rgba(148,163,184,0.18)"/>
+    <text x="18" y="22" fill="#94A3B8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">FEATURES</text>
+    <text x="18" y="40" fill="#F8FAFC" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="17" font-weight="800">39 Modular</text>
+
+    <rect x="212" y="0" width="196" height="50" rx="10" fill="#0F172A" stroke="rgba(148,163,184,0.18)"/>
+    <text x="230" y="22" fill="#94A3B8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">CLI FLAGS</text>
+    <text x="230" y="40" fill="#38BDF8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="17" font-weight="800">87 Flags</text>
+
+    <rect x="424" y="0" width="212" height="50" rx="10" fill="#0F172A" stroke="rgba(148,163,184,0.18)"/>
+    <text x="442" y="22" fill="#94A3B8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">PAYLOADS</text>
+    <text x="442" y="40" fill="#A78BFA" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="17" font-weight="800">1,381 (7 Packs)</text>
+
+    <rect x="652" y="0" width="204" height="50" rx="10" fill="#0F172A" stroke="rgba(148,163,184,0.18)"/>
+    <text x="670" y="22" fill="#94A3B8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">REPORT FORMATS</text>
+    <text x="670" y="40" fill="#00E5C3" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="17" font-weight="800">7 Exporters</text>
+
+    <rect x="872" y="0" width="200" height="50" rx="10" fill="#0F172A" stroke="rgba(148,163,184,0.18)"/>
+    <text x="890" y="22" fill="#94A3B8" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="10">VERIFIED TESTS</text>
+    <text x="890" y="40" fill="#10B981" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="17" font-weight="800">77 Unit · 20 E2E</text>
+  </g>
+</svg>

@@ -10,7 +10,15 @@ Major modular milestone adding **29 new zero-dependency features** organized in 
 - **Resilience & safety budgets (`blindstrike_pkg/resilience.py`, #13–#18, #25)**: Per-host `CircuitBreaker` (`--circuit-breaker`), `Retry-After` honoring (`--retry-after`), dynamic baseline drift detector (`--drift-rebaseline`), CSRF token refresher (`--csrf-refresh`), redirect chain/loop tracer (`--trace-redirects`), connection pool tuning (`--pool-size`) + optional `httpx` HTTP/2 probe (`--http2`), and global hard safety budgets (`--max-requests`, `--max-duration`, `--max-errors`).
 - **Reporting & alerts (`blindstrike_pkg/reporters.py`, #19–#24)**: JUnit XML (`--junit-report`), streaming JSONL (`--jsonl-report`), inline zero-CDN SVG latency & boolean similarity charts, collapsible HTML diff viewer, Slack/Discord/Teams webhooks (`--webhook-url`, zero cookies/headers), and report regression diffing (`--compare`).
 - **Enterprise & extensibility (`blindstrike_pkg/enterprise.py` & `__init__.py`, #26–#29)**: SHA-256 hash-chained audit JSONL log (`--audit-log`, `--verify-audit`), saved-finding replay verifier (`--verify-report`), pure-stdlib ANSI Live TUI (`--tui`), and dynamic `PluginRegistry` (`--plugin`, `--plugin-out`).
-- **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **76 tests** (`tests/test_v8_features.py`).
+- **Packaging & tests**: registered `blindstrike_pkg` in `pyproject.toml` and `setup.py`; expanded suite from 47 to **77 tests** (`tests/test_v8_features.py`).
+- **Governance & docs**: added `assets/blindstrike-banner.svg`, `SECURITY.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`, and source-generated `docs/CLI_REFERENCE.md` (`87` CLI flags).
+
+### Fixed (v8.0.0 Post-Audit Hardening)
+- **`interactive_prompt()` `NameError` (`50f8a00`)**: removed misplaced report-block lines accidentally duplicated inside the wizard during v8 wiring; added permanent `test_interactive_wizard_completes_without_nameerror` regression test.
+- **`--adaptive-baseline` minimum spread floor (`50f8a00`)**: lowered minimum floor from `0.25s` to `0.05s` so fast local/LAN targets detect short verification delays while jittery targets remain protected by `median + 3 × spread`.
+- **Pre-dry-run expansion & pure JSON stdout (`50f8a00`)**: moved `--nested-json` / `--expand-xml` / `--expand-cookies` ahead of `--dry-run` and checkpoint signature hashing; routed logger output to `sys.stderr` under `--json`.
+- **Windows `cp1252` console compatibility (`3d97d7c`)**: added `_ui_safe()` ASCII fallback for rounded box-drawing glyphs (`╭─╮│╰╯`) and status symbols (`✓`, `●`, `○`, `·`) on legacy Windows encodings.
+- **Verified against isolated local SQLite vulnerable web lab**: `20/20` real HTTP/TCP end-to-end checks passing.
 
 ## v7.1.0
 
